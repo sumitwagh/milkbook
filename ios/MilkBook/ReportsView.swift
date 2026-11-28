@@ -18,10 +18,10 @@ struct ReportsView: View {
 
         NavigationStack {
             ScrollView {
-                VStack(spacing: 16) {
+                VStack(spacing: Layout.sectionSpacing) {
                     HStack {
                         Button { selected = selected.adding(-1) } label: {
-                            Image(systemName: "chevron.left").frame(width: 40, height: 40)
+                            Image(systemName: "chevron.left").font(.headline).frame(width: 44, height: 44)
                         }
                         Spacer()
                         Menu {
@@ -30,19 +30,20 @@ struct ReportsView: View {
                             }
                         } label: {
                             HStack(spacing: 4) {
-                                Text(selected.title).font(.title3.weight(.bold))
+                                Text(selected.title).font(.headline)
                                 Image(systemName: "chevron.down").font(.caption.weight(.bold))
                             }
                             .foregroundStyle(Color.primary)
                         }
                         Spacer()
                         Button { selected = selected.adding(1) } label: {
-                            Image(systemName: "chevron.right").frame(width: 40, height: 40)
+                            Image(systemName: "chevron.right").font(.headline).frame(width: 44, height: 44)
                         }
                     }
+                    .padding(.vertical, -6)
                     .card()
 
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                         StatCard(title: "Delivery days", value: "\(m.delivered)",
                                  sub: "\(m.special) special" + (m.pending > 0 ? " · \(m.pending) not updated" : ""),
                                  icon: "checkmark", tint: .okGreen)
@@ -56,7 +57,7 @@ struct ReportsView: View {
                     }
 
                     VStack(spacing: 8) {
-                        Text("Bill summary").font(.headline).frame(maxWidth: .infinity, alignment: .leading)
+                        Text("Bill summary").font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, alignment: .leading)
                         line("Opening balance", rupees(m.opening))
                         line("Milk this month", "+" + rupees(m.cost))
                         line("Payments", (m.paid > 0 ? "−" : "") + rupees(m.paid))
@@ -66,7 +67,7 @@ struct ReportsView: View {
                     .card()
 
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Day by day").font(.headline)
+                        Text("Day by day").font(.subheadline.weight(.semibold))
                         if rows.isEmpty {
                             EmptyState(title: "Nothing to show", message: "This month has no tracked days.")
                         } else {
@@ -81,25 +82,27 @@ struct ReportsView: View {
 
                     if !m.payments.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("Payments this month").font(.headline)
+                            Text("Payments this month").font(.subheadline.weight(.semibold))
                             ForEach(m.payments) { p in
                                 HStack {
                                     Text(dateText(p.dateKey)).font(.subheadline)
                                     Text(p.method).font(.caption).foregroundStyle(.secondary)
                                     Spacer()
-                                    Text(rupees(p.amount)).font(.subheadline.weight(.bold)).monospacedDigit()
+                                    Text(rupees(p.amount)).font(.subheadline.weight(.semibold)).monospacedDigit()
                                 }
                             }
                         }
                         .card()
                     }
                 }
-                .padding(16)
-                .padding(.bottom, 40)
+                .padding(.horizontal, Layout.screenPadding)
+                .padding(.top, 8)
+                .padding(.bottom, 32)
             }
             .refreshable { await SyncService.shared.sync() }
             .background(Color(.systemGroupedBackground))
             .navigationTitle("Reports")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -125,16 +128,19 @@ struct ReportsView: View {
             Spacer()
             Text(v).monospacedDigit()
         }
-        .font(bold ? .body.weight(.bold) : .subheadline)
+        .font(bold ? .subheadline.weight(.bold) : .subheadline)
     }
 
     private func dayRow(_ i: DayInfo) -> some View {
         HStack(spacing: 10) {
             Text(i.ymd.date.formatted(.dateTime.day().weekday(.abbreviated)))
-                .font(.subheadline.weight(.medium))
-                .frame(width: 70, alignment: .leading)
+                .font(.subheadline)
+                .monospacedDigit()
+                .lineLimit(1)
+                .frame(width: 64, alignment: .leading)
             Text(i.status.label)
-                .font(.caption.weight(.bold))
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
                 .foregroundStyle(i.status.color)
                 .padding(.horizontal, 8).padding(.vertical, 3)
                 .background(i.status.color.opacity(0.12), in: Capsule())

@@ -21,7 +21,7 @@ struct HomeView: View {
 
         NavigationStack {
             ScrollView {
-                VStack(spacing: 16) {
+                VStack(spacing: Layout.sectionSpacing) {
                     if store.data.name.isEmpty { welcome }
                     if month.pending > 0 { pendingBanner(month) }
                     todayCard(today)
@@ -30,12 +30,14 @@ struct HomeView: View {
                     dailyChart(month)
                     if ledger.count > 1 { monthsChart(Array(ledger.suffix(6))) }
                 }
-                .padding(16)
-                .padding(.bottom, 40)
+                .padding(.horizontal, Layout.screenPadding)
+                .padding(.top, 8)
+                .padding(.bottom, 32)
             }
             .refreshable { await SyncService.shared.sync() }
             .background(Color(.systemGroupedBackground))
             .navigationTitle("MilkBook")
+            .navigationBarTitleDisplayMode(.inline)
             .sheet(item: $editing) { DayEditor(ymd: $0.ymd) }
             .sheet(isPresented: $addingPayment) { PaymentEditor(payment: nil, suggested: max(0, balance)) }
         }
@@ -46,11 +48,13 @@ struct HomeView: View {
     private var welcome: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Welcome to MilkBook").font(.headline)
-                Text("Add your milkman’s name, price and delivery days.").font(.subheadline).foregroundStyle(.secondary)
+                Text("Welcome to MilkBook").font(.subheadline.weight(.semibold))
+                Text("Add your milkman’s name, price and delivery days.").font(.footnote).foregroundStyle(.secondary)
             }
-            Spacer()
-            Button("Set up") { tab = .settings }.buttonStyle(.borderedProminent)
+            Spacer(minLength: 8)
+            Button("Set up") { tab = .settings }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
         }
         .card()
     }
@@ -58,11 +62,13 @@ struct HomeView: View {
     private func pendingBanner(_ m: MonthStats) -> some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("\(m.pending) day\(m.pending == 1 ? "" : "s") not updated").font(.headline)
-                Text("They aren’t billed until you mark them.").font(.subheadline).foregroundStyle(.secondary)
+                Text("\(m.pending) day\(m.pending == 1 ? "" : "s") not updated").font(.subheadline.weight(.semibold))
+                Text("They aren’t billed until you mark them.").font(.footnote).foregroundStyle(.secondary)
             }
-            Spacer()
-            Button("Review") { tab = .calendar }.buttonStyle(.bordered)
+            Spacer(minLength: 8)
+            Button("Review") { tab = .calendar }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
         }
         .card()
     }
@@ -76,18 +82,21 @@ struct HomeView: View {
             if ti.status == .off { return "No delivery scheduled today" }
             return "Not updated yet"
         }()
-        return VStack(alignment: .leading, spacing: 14) {
+        return VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(s.name.isEmpty ? "Today" : "Today · \(s.name)")
-                    .font(.subheadline.weight(.semibold)).opacity(0.85)
+                    .font(.footnote.weight(.semibold))
+                    .opacity(0.85)
+                    .lineLimit(1)
                 Text(ti.ymd.date.formatted(.dateTime.weekday(.wide).day().month(.wide)))
-                    .font(.system(size: 30, weight: .heavy))
-                    .minimumScaleFactor(0.7)
+                    .font(.title2.weight(.bold))
+                    .minimumScaleFactor(0.8)
                     .lineLimit(1)
             }
             Label(stateText, systemImage: ti.status == .missed ? "xmark.circle.fill" : "checkmark.circle.fill")
-                .font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 12).padding(.vertical, 6)
+                .font(.footnote.weight(.semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 10).padding(.vertical, 5)
                 .background(Color.white.opacity(0.16), in: Capsule())
 
             HStack(spacing: 10) {
@@ -128,42 +137,45 @@ struct HomeView: View {
                 editing = EditTarget(ymd: ti.ymd)
             } label: {
                 Text(ti.note.isEmpty ? "Add a note for today" : "Note: \(ti.note)")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.footnote.weight(.semibold))
                     .underline()
                     .lineLimit(1)
+                    .frame(minHeight: 28)
             }
         }
         .foregroundStyle(.white)
-        .padding(20)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             LinearGradient(colors: [.brand, .brandDeep], startPoint: .topLeading, endPoint: .bottomTrailing),
-            in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+            in: RoundedRectangle(cornerRadius: 20, style: .continuous)
         )
         .overlay(alignment: .topTrailing) {
             Image(systemName: "waterbottle.fill")
-                .font(.system(size: 92))
+                .font(.system(size: 56))
                 .foregroundStyle(.white.opacity(0.12))
-                .padding(16)
+                .padding(14)
                 .allowsHitTesting(false)
         }
     }
 
     private func billCard(_ m: MonthStats, balance: Double) -> some View {
         let paidPct = m.cost > 0 ? min(1, m.paid / m.cost) : (m.paid > 0 ? 1 : 0)
-        return VStack(alignment: .leading, spacing: 14) {
+        return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("\(m.ym.monthName) bill").font(.title3.weight(.bold))
+                Text("\(m.ym.monthName) bill").font(.headline)
                 Spacer()
                 BalancePill(balance: balance)
             }
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(rupees(m.cost))
-                    .font(.system(size: 44, weight: .heavy))
+                    .font(.system(.title, design: .rounded).weight(.bold))
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                     .contentTransition(.numericText())
                 Text("\(m.delivered) deliver\(m.delivered == 1 ? "y" : "ies") · \(litres(m.litres))")
-                    .font(.subheadline).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(.secondary)
             }
             VStack(alignment: .leading, spacing: 6) {
                 ProgressView(value: paidPct).tint(.okGreen)
@@ -175,7 +187,7 @@ struct HomeView: View {
                 .font(.caption).foregroundStyle(.secondary)
             }
             Divider()
-            VStack(spacing: 8) {
+            VStack(spacing: 6) {
                 if abs(m.opening) > 0.004 {
                     row(m.opening > 0 ? "Carried from earlier" : "Advance from earlier", rupees(abs(m.opening)))
                 }
@@ -183,21 +195,23 @@ struct HomeView: View {
                 row("Paid this month", (m.paid > 0 ? "−" : "") + rupees(m.paid))
                 row(balance < -0.004 ? "Advance balance" : "Outstanding balance", rupees(abs(balance)), bold: true)
             }
-            HStack {
+            HStack(spacing: 10) {
                 Button {
                     addingPayment = true
                 } label: {
-                    Label("Record payment", systemImage: "plus").frame(maxWidth: .infinity)
+                    Label("Record payment", systemImage: "plus")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 36)
                 }
                 .buttonStyle(.borderedProminent)
-                .controlSize(.large)
                 Button {
                     tab = .reports
                 } label: {
-                    Text("Report").frame(maxWidth: .infinity)
+                    Text("View report")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 36)
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.large)
             }
         }
         .card()
@@ -209,13 +223,13 @@ struct HomeView: View {
             Spacer()
             Text(v).monospacedDigit()
         }
-        .font(bold ? .body.weight(.bold) : .subheadline.weight(.medium))
+        .font(bold ? .subheadline.weight(.bold) : .subheadline)
     }
 
     private func statsGrid(_ m: MonthStats, balance: Double) -> some View {
         let next = m.ym.adding(1)
-        let cols = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
-        return LazyVGrid(columns: cols, spacing: 12) {
+        let cols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+        return LazyVGrid(columns: cols, spacing: 10) {
             StatCard(title: "Deliveries", value: "\(m.delivered)", sub: "of \(m.scheduledSoFar) delivery days so far",
                      icon: "checkmark", tint: .okGreen)
             StatCard(title: "Milk received", value: litres(m.litres),
@@ -234,8 +248,8 @@ struct HomeView: View {
     }
 
     private func dailyChart(_ m: MonthStats) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Milk received each day").font(.headline)
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Milk received each day").font(.subheadline.weight(.semibold))
             Chart(m.days) { d in
                 if d.qty > 0 {
                     BarMark(x: .value("Day", "\(d.ymd.d)"), y: .value("Litres", d.qty), width: .ratio(0.6))
@@ -252,7 +266,7 @@ struct HomeView: View {
                 AxisMarks(values: ["1", "8", "15", "22", "29"].filter { (Int($0) ?? 0) <= m.days.count })
             }
             .chartYAxis { AxisMarks(position: .leading) }
-            .frame(height: 180)
+            .frame(height: 150)
             HStack(spacing: 14) {
                 legend("Delivered", .okGreen)
                 legend("Special", .specialBlue)
@@ -265,8 +279,8 @@ struct HomeView: View {
     private func monthsChart(_ months: [MonthStats]) -> some View {
         struct Bar: Identifiable { let id = UUID(); let month: String; let kind: String; let value: Double }
         let bars = months.flatMap { [Bar(month: $0.ym.short, kind: "Bill", value: $0.cost), Bar(month: $0.ym.short, kind: "Paid", value: $0.paid)] }
-        return VStack(alignment: .leading, spacing: 12) {
-            Text("Bill vs paid").font(.headline)
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("Bill vs paid").font(.subheadline.weight(.semibold))
             Chart(bars) { b in
                 BarMark(x: .value("Month", b.month), y: .value("Amount", b.value))
                     .foregroundStyle(by: .value("Type", b.kind))
@@ -274,7 +288,8 @@ struct HomeView: View {
                     .cornerRadius(3)
             }
             .chartForegroundStyleScale(["Bill": Color.brand, "Paid": Color.okGreen])
-            .frame(height: 180)
+            .chartLegend(position: .bottom, alignment: .leading)
+            .frame(height: 150)
         }
         .card()
     }
@@ -303,16 +318,25 @@ struct BigButton: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 3) {
-                Text(title).font(.callout.weight(.bold)).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.8)
-                Text(sub).font(.caption2.weight(.semibold)).opacity(0.75).lineLimit(1).minimumScaleFactor(0.8)
+            VStack(spacing: 2) {
+                Text(title)
+                    .font(.subheadline.weight(.bold))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Text(sub)
+                    .font(.caption2.weight(.medium))
+                    .opacity(0.8)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
-            .frame(maxWidth: .infinity, minHeight: 64)
+            .frame(maxWidth: .infinity, minHeight: 52)
             .padding(.horizontal, 8)
             .foregroundStyle(primary ? Color.brandDeep : Color.white)
-            .background(primary ? Color.white : Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(primary ? Color.white : Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(Color.white.opacity(primary ? 0 : 0.35), lineWidth: 1)
             )
         }

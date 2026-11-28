@@ -16,6 +16,7 @@ struct MilkBookApp: App {
                 .environment(toaster)
                 .environment(sync)
                 .tint(.brand)
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         }
         .modelContainer(DataStore.container)
     }
@@ -55,6 +56,7 @@ struct RootView: View {
                 try? await Task.sleep(for: .seconds(30))
             }
         }
+        .onChange(of: tab) { hideKeyboard() }
         .onChange(of: phase) {
             if phase == .active { Task { await SyncService.shared.sync() } }
         }

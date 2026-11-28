@@ -499,6 +499,9 @@ struct AuthSheet: View {
     @State private var busy = false
     @State private var error: String?
     @State private var info: String?
+    @FocusState private var focus: Field?
+
+    private enum Field { case email, password }
 
     var body: some View {
         NavigationStack {
@@ -509,8 +512,14 @@ struct AuthSheet: View {
                         .textContentType(.emailAddress)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .focused($focus, equals: .email)
+                        .submitLabel(.next)
+                        .onSubmit { focus = .password }
                     SecureField("Password", text: $password)
                         .textContentType(creating ? .newPassword : .password)
+                        .focused($focus, equals: .password)
+                        .submitLabel(.go)
+                        .onSubmit { Task { await submit() } }
                 } header: {
                     Text(creating ? "Create your account" : "Sign in")
                 } footer: {
@@ -540,8 +549,10 @@ struct AuthSheet: View {
                     .frame(maxWidth: .infinity)
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Sync")
             .navigationBarTitleDisplayMode(.inline)
+            .onAppear { focus = .email }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             }
@@ -549,6 +560,7 @@ struct AuthSheet: View {
     }
 
     private func submit() async {
+        focus = nil
         let e = email.trimmingCharacters(in: .whitespaces)
         guard e.contains("@"), e.contains(".") else { error = "Enter a valid email address."; return }
         guard password.count >= 6 else { error = "Password must be at least 6 characters."; return }

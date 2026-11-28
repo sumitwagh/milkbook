@@ -24,14 +24,14 @@ struct CalendarScreen: View {
 
         NavigationStack {
             ScrollView {
-                VStack(spacing: 16) {
-                    VStack(spacing: 12) {
+                VStack(spacing: Layout.sectionSpacing) {
+                    VStack(spacing: 10) {
                         header
                         if store.data.autoDeliver {
                             Toggle(isOn: $oneTap) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("One-tap “not delivered”").font(.subheadline.weight(.semibold))
-                                    Text(oneTap ? "Tap a day he didn’t come; tap again to undo. Press and hold for details."
+                                    Text(oneTap ? "Tap a day to mark it red, tap again to undo. Hold for details."
                                                 : "Tap a day to change quantity, price or notes.")
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
@@ -51,7 +51,7 @@ struct CalendarScreen: View {
                         }
                         LazyVGrid(columns: cols, spacing: 6) {
                             ForEach(0..<firstWeekday, id: \.self) { _ in
-                                Color.clear.frame(height: 54)
+                                Color.clear.frame(height: 50)
                             }
                             ForEach(m.days) { info in
                                 DayCell(info: info, pop: popKey == info.id)
@@ -69,7 +69,7 @@ struct CalendarScreen: View {
                     summary(m)
 
                     VStack(alignment: .leading, spacing: 10) {
-                        Text(store.data.autoDeliver ? "Changes this month" : "Daily history").font(.headline)
+                        Text(store.data.autoDeliver ? "Changes this month" : "Daily history").font(.subheadline.weight(.semibold))
                         if changes.isEmpty {
                             EmptyState(title: store.data.autoDeliver ? "No missed days" : "No entries yet",
                                        message: store.data.autoDeliver
@@ -85,12 +85,14 @@ struct CalendarScreen: View {
                     }
                     .card()
                 }
-                .padding(16)
-                .padding(.bottom, 40)
+                .padding(.horizontal, Layout.screenPadding)
+                .padding(.top, 8)
+                .padding(.bottom, 32)
             }
             .refreshable { await SyncService.shared.sync() }
             .background(Color(.systemGroupedBackground))
             .navigationTitle("Calendar")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if ym != .current {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -108,7 +110,7 @@ struct CalendarScreen: View {
                 Image(systemName: "chevron.left").font(.headline).frame(width: 44, height: 44)
             }
             Spacer()
-            Text(ym.title).font(.title3.weight(.bold))
+            Text(ym.title).font(.headline).monospacedDigit()
             Spacer()
             Button { withAnimation { ym = ym.adding(1) } } label: {
                 Image(systemName: "chevron.right").font(.headline).frame(width: 44, height: 44)
@@ -144,7 +146,9 @@ struct CalendarScreen: View {
                 Button {
                     markAllPending(m)
                 } label: {
-                    Text("Mark \(m.pending) pending day\(m.pending == 1 ? "" : "s") as delivered").frame(maxWidth: .infinity)
+                    Text("Mark \(m.pending) pending day\(m.pending == 1 ? "" : "s") as delivered")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 36)
                 }
                 .buttonStyle(.borderedProminent)
             }
@@ -154,7 +158,7 @@ struct CalendarScreen: View {
 
     private func summaryItem(_ v: String, _ l: String) -> some View {
         VStack(spacing: 2) {
-            Text(v).font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+            Text(v).font(.subheadline.weight(.bold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
             Text(l).font(.caption).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
@@ -163,19 +167,19 @@ struct CalendarScreen: View {
     private func historyRow(_ i: DayInfo) -> some View {
         HStack(spacing: 12) {
             Text("\(i.ymd.d)")
-                .font(.subheadline.weight(.heavy))
+                .font(.footnote.weight(.bold))
                 .foregroundStyle(i.status.color)
-                .frame(width: 40, height: 40)
+                .frame(width: 34, height: 34)
                 .background(i.status.color.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
-                Text(i.ymd.date.formatted(.dateTime.weekday(.wide).day().month(.abbreviated))).font(.subheadline.weight(.semibold))
+                Text(i.ymd.date.formatted(.dateTime.weekday(.wide).day().month(.abbreviated))).font(.subheadline.weight(.medium))
                 Text(i.note.isEmpty ? i.status.label : "\(i.status.label) · \(i.note)")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer()
             if i.cost > 0 {
                 VStack(alignment: .trailing, spacing: 2) {
-                    Text(rupees(i.cost)).font(.subheadline.weight(.bold)).monospacedDigit()
+                    Text(rupees(i.cost)).font(.subheadline.weight(.semibold)).monospacedDigit()
                     Text("\(litres(i.qty)) × \(rupees(i.price))").font(.caption2).foregroundStyle(.secondary)
                 }
             }
@@ -260,7 +264,7 @@ struct DayCell: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .top) {
                 Text("\(info.ymd.d)")
-                    .font(.system(size: 15, weight: .bold))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle([DayStatus.off, .future, .untracked].contains(info.status) ? Color.secondary : Color.primary)
                 Spacer(minLength: 0)
                 if info.status.isDelivered || info.status == .missed || info.status == .pending {
@@ -280,8 +284,9 @@ struct DayCell: View {
                 }
             }
         }
-        .padding(6)
-        .frame(maxWidth: .infinity, minHeight: 54, maxHeight: 54)
+        .padding(.horizontal, 5)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, minHeight: 50, maxHeight: 50)
         .background(background, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)

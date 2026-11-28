@@ -25,7 +25,7 @@ struct PaymentsView: View {
                     LabeledContent("Total billed", value: rupees(billed))
                     LabeledContent("Total paid", value: rupees(paid))
                     HStack {
-                        Text(balance < -0.004 ? "Advance" : "Outstanding").fontWeight(.bold)
+                        Text(balance < -0.004 ? "Advance" : "Outstanding").fontWeight(.semibold)
                         Spacer()
                         BalancePill(balance: balance)
                     }
@@ -67,8 +67,10 @@ struct PaymentsView: View {
                     }
                 }
             }
+            .listSectionSpacing(.compact)
             .refreshable { await SyncService.shared.sync() }
             .navigationTitle("Payments")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { adding = true } label: { Image(systemName: "plus") }
@@ -82,11 +84,12 @@ struct PaymentsView: View {
     private func paymentRow(_ p: Payment) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon(p.method))
+                .font(.subheadline)
                 .foregroundStyle(Color.okGreen)
-                .frame(width: 38, height: 38)
-                .background(Color.okGreen.opacity(0.14), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .frame(width: 32, height: 32)
+                .background(Color.okGreen.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
-                Text(rupees(p.amount)).font(.headline).monospacedDigit()
+                Text(rupees(p.amount)).font(.subheadline.weight(.semibold)).monospacedDigit()
                 Text(([dateText(p.dateKey), p.method] + (p.note.isEmpty ? [] : [p.note])).joined(separator: " · "))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
@@ -142,10 +145,10 @@ struct PaymentEditor: View {
             Form {
                 Section {
                     HStack {
-                        Text("₹").font(.title2.weight(.bold)).foregroundStyle(.secondary)
+                        Text("₹").font(.title3.weight(.semibold)).foregroundStyle(.secondary)
                         TextField("0", text: $amountText)
                             .keyboardType(.decimalPad)
-                            .font(.title2.weight(.bold))
+                            .font(.title3.weight(.semibold))
                             .focused($amountFocused)
                     }
                     if payment == nil && suggested > 0.004 {
@@ -170,11 +173,15 @@ struct PaymentEditor: View {
                     }
                     .pickerStyle(.segmented)
                     TextField("Note (optional), e.g. UPI ref", text: $note)
+                        .submitLabel(.done)
+                        .onSubmit { hideKeyboard() }
                 }
                 if let error {
                     Section { Text(error).foregroundStyle(Color.missRed) }
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
+            .keyboardDoneButton()
             .navigationTitle(payment == nil ? "Record payment" : "Edit payment")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -204,8 +211,11 @@ struct PaymentEditor: View {
     }
 
     private func save() {
-        guard let a = Double(amountText.replacingOccurrences(of: ",", with: "")), a > 0 else {
+        hideKeyboard()
+        let cleaned = amountText.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespaces)
+        guard let a = Double(cleaned), a > 0, a < 10_000_000 else {
             error = "Enter an amount greater than zero."
+            amountFocused = true
             return
         }
         let key = YMD(date: date).key

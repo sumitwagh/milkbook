@@ -17,6 +17,9 @@ struct DayEditor: View {
     @State private var exists = false
     @State private var loaded = false
     @State private var error: String?
+    @FocusState private var focus: Field?
+
+    private enum Field { case price, note }
 
     private let quantities: [Double] = [0.5, 1, 1.5, 2, 2.5, 3]
     private let quickNotes = ["Milkman on leave", "I was out of town", "Extra milk received", "Late delivery", "Quality issue"]
@@ -56,7 +59,7 @@ struct DayEditor: View {
                             .padding(.vertical, 2)
                         }
                         Stepper(value: $qty, in: 0.25...50, step: 0.25) {
-                            Text(litres(qty)).font(.headline).monospacedDigit()
+                            Text(litres(qty)).font(.body.weight(.semibold)).monospacedDigit()
                         }
                     }
                     Section {
@@ -67,7 +70,8 @@ struct DayEditor: View {
                             TextField("60", text: $priceText)
                                 .keyboardType(.decimalPad)
                                 .multilineTextAlignment(.trailing)
-                                .frame(width: 90)
+                                .focused($focus, equals: .price)
+                                .frame(maxWidth: 100)
                         }
                         Toggle("Special entry", isOn: Binding(get: { special }, set: { special = $0; specialTouched = true }))
                     } footer: {
@@ -89,6 +93,15 @@ struct DayEditor: View {
                     }
                     TextField("Optional note for this day", text: $note, axis: .vertical)
                         .lineLimit(2...5)
+                        .focused($focus, equals: .note)
+                        .submitLabel(.done)
+                        .onChange(of: note) {
+                            // Return key in a multi-line field ends editing instead of adding a line.
+                            if note.contains("\n") {
+                                note = note.replacingOccurrences(of: "\n", with: "")
+                                focus = nil
+                            }
+                        }
                 }
 
                 if let error {
@@ -103,6 +116,8 @@ struct DayEditor: View {
                     }
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
+            .keyboardDoneButton()
             .navigationTitle(ymd.date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).year()))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -146,6 +161,7 @@ struct DayEditor: View {
     }
 
     private func applyQuickNote(_ n: String) {
+        focus = nil
         if note.contains(n) {
             note = note.replacingOccurrences(of: "; " + n, with: "").replacingOccurrences(of: n, with: "")
                 .trimmingCharacters(in: CharacterSet(charactersIn: "; "))
@@ -160,6 +176,7 @@ struct DayEditor: View {
     }
 
     private func save() {
+        focus = nil
         let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
         let before = Actions.snapshot(ymd, ctx)
         switch status {

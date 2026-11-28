@@ -12,6 +12,10 @@ struct SettingsView: View {
     @State private var confirmErase = false
     @State private var showAuth = false
     @State private var confirmSignOut = false
+    @State private var priceText = ""
+    @FocusState private var focus: Field?
+
+    private enum Field { case name, phone, price }
     @Environment(SyncService.self) private var sync
 
     private let weekdays = ["S", "M", "T", "W", "T", "F", "S"]
@@ -26,10 +30,13 @@ struct SettingsView: View {
                         LabeledContent("Account", value: s.email)
                         HStack {
                             Label(sync.statusText, systemImage: syncIcon)
-                                .font(.subheadline)
+                                .font(.footnote)
                                 .foregroundStyle(syncColor)
-                            Spacer()
+                                .lineLimit(2)
+                            Spacer(minLength: 8)
                             Button("Sync now") { Task { await sync.sync() } }
+                                .font(.subheadline.weight(.semibold))
+                                .buttonStyle(.borderless)
                                 .disabled(sync.state == .syncing)
                         }
                         Button("Sign out", role: .destructive) { confirmSignOut = true }
@@ -52,16 +59,24 @@ struct SettingsView: View {
                 Section("Milkman") {
                     TextField("Name, e.g. Ramesh Dairy", text: $store.data.name)
                         .textContentType(.name)
+                        .textInputAutocapitalization(.words)
+                        .focused($focus, equals: .name)
+                        .submitLabel(.next)
+                        .onSubmit { focus = .phone }
                     HStack {
                         TextField("Contact number", text: $store.data.phone)
                             .keyboardType(.phonePad)
+                            .textContentType(.telephoneNumber)
+                            .focused($focus, equals: .phone)
                         if let url = phoneURL {
                             Link(destination: url) {
                                 Image(systemName: "phone.fill")
+                                    .font(.footnote)
                                     .foregroundStyle(.white)
-                                    .frame(width: 34, height: 34)
+                                    .frame(width: 30, height: 30)
                                     .background(Color.okGreen, in: Circle())
                             }
+                            .buttonStyle(.borderless)
                             .accessibilityLabel("Call milkman")
                         }
                     }
@@ -72,10 +87,16 @@ struct SettingsView: View {
                         Text("Price per litre")
                         Spacer()
                         Text("₹").foregroundStyle(.secondary)
-                        TextField("60", value: $store.data.price, format: .number)
+                        TextField("60", text: $priceText)
                             .keyboardType(.decimalPad)
                             .multilineTextAlignment(.trailing)
-                            .frame(width: 80)
+                            .focused($focus, equals: .price)
+                            .frame(maxWidth: 90)
+                            .onChange(of: priceText) {
+                                if let v = Double(priceText.replacingOccurrences(of: ",", with: ".")), v >= 0, v < 100_000 {
+                                    store.data.price = round2(v)
+                                }
+                            }
                     }
                     Stepper(value: $store.data.qty, in: 0.25...20, step: 0.25) {
                         HStack {
@@ -164,7 +185,19 @@ struct SettingsView: View {
                     Text("Records are saved on this iPhone\(sync.isSignedIn ? " and synced to your account" : ""). Backups use the same file format as the MilkBook web app, so you can move records between them.")
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
+            .keyboardDoneButton()
             .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .onAppear { priceText = plain(store.data.price) }
+            .onDisappear { focus = nil }
+            .onChange(of: focus) { old, _ in
+                // Tidy the price field when leaving it (empty or invalid text goes back to the saved price).
+                if old == .price { priceText = plain(store.data.price) }
+            }
+            .onChange(of: store.data.price) {
+                if focus != .price { priceText = plain(store.data.price) }
+            }
             .onChange(of: store.data) { old, new in
                 store.save()
                 if old.reminderOn != new.reminderOn || old.reminderMinutes != new.reminderMinutes || old.autoDeliver != new.autoDeliver {
@@ -253,7 +286,12 @@ struct SettingsView: View {
         )
     }
 
+    private func plain(_ v: Double) -> String {
+        v.formatted(.number.precision(.fractionLength(0...2)).grouping(.never))
+    }
+
     private func toggleDay(_ i: Int) {
+        focus = nil
         var s = store.data.schedule
         if let idx = s.firstIndex(of: i) {
             guard s.count > 1 else { toaster.show("Keep at least one delivery day."); return }
