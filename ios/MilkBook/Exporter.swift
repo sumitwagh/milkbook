@@ -240,8 +240,9 @@ enum Backup {
     }
 
     static func eraseAll(_ ctx: ModelContext) {
-        for e in (try? ctx.fetch(FetchDescriptor<DayEntry>())) ?? [] { ctx.delete(e) }
-        for p in (try? ctx.fetch(FetchDescriptor<Payment>())) ?? [] { ctx.delete(p) }
+        let sync = SyncService.shared
+        for e in (try? ctx.fetch(FetchDescriptor<DayEntry>())) ?? [] { sync.dayChanged(e.key); ctx.delete(e) }
+        for p in (try? ctx.fetch(FetchDescriptor<Payment>())) ?? [] { sync.paymentChanged(p.uid); ctx.delete(p) }
         try? ctx.save()
     }
 
@@ -255,12 +256,14 @@ enum Backup {
                 let key = YMD(y: y, m: m, d: dd).key
                 ctx.insert(DayEntry(key: key, status: d.s ?? "", qty: d.q ?? 0, price: d.p ?? 0,
                                     note: d.note ?? "", special: d.adj ?? false))
+                SyncService.shared.dayChanged(key)
             }
         }
         for p in file.payments {
             guard let a = p.amount, let dk = p.date, YMD(key: dk) != nil else { continue }
-            ctx.insert(Payment(uid: p.id ?? UUID().uuidString, dateKey: dk, amount: a,
-                               method: p.method ?? "Cash", note: p.note ?? ""))
+            let pid = p.id ?? UUID().uuidString
+            ctx.insert(Payment(uid: pid, dateKey: dk, amount: a, method: p.method ?? "Cash", note: p.note ?? ""))
+            SyncService.shared.paymentChanged(pid)
         }
         try? ctx.save()
 

@@ -33,6 +33,7 @@ struct HomeView: View {
                 .padding(16)
                 .padding(.bottom, 40)
             }
+            .refreshable { await SyncService.shared.sync() }
             .background(Color(.systemGroupedBackground))
             .navigationTitle("MilkBook")
             .sheet(item: $editing) { DayEditor(ymd: $0.ymd) }

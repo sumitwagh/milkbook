@@ -187,7 +187,7 @@ tr.sel td{background:var(--bb)}
 .field>span{font-size:14px;font-weight:650}
 .field small{color:var(--muted);font-size:13px}
 .field .err{color:var(--r);font-size:13px;font-weight:600}
-input[type=text],input[type=number],input[type=tel],input[type=date],select,textarea{width:100%;min-height:46px;border:1px solid var(--line);background:var(--card);border-radius:12px;padding:10px 14px;font-size:16px;transition:border-color .15s}
+input[type=text],input[type=number],input[type=tel],input[type=date],input[type=email],input[type=password],select,textarea{width:100%;min-height:46px;border:1px solid var(--line);background:var(--card);border-radius:12px;padding:10px 14px;font-size:16px;transition:border-color .15s}
 textarea{min-height:84px;resize:vertical}
 input:hover,select:hover,textarea:hover{border-color:color-mix(in srgb,var(--ink) 20%,var(--line))}
 .inp{position:relative}.inp>b{position:absolute;left:14px;top:50%;transform:translateY(-50%);color:var(--muted);font-weight:600}.inp>b+input{padding-left:32px}
@@ -295,7 +295,7 @@ function apply(id,data){
 function clean(s){s.price=+s.price>=0?+s.price:60;s.qty=+s.qty>0?+s.qty:1;s.schedule=Array.isArray(s.schedule)?s.schedule.map(Number).filter(n=>n>=0&&n<7):DEF.schedule;s.dueDay=Math.min(28,Math.max(1,+s.dueDay||5));if(!(s.v>=2)){s.autoDeliver=true;s.v=2}s.autoDeliver=!!s.autoDeliver;return s}
 function saveLocal(){try{localStorage.setItem(LS,JSON.stringify({settings:S.settings,months:S.months,payments:S.payments}));setSync('local')}catch(e){setSync('err','Not saved')}}
 function save(id){
- if(S.mode!=='cloud'){saveLocal();return}
+ if(S.mode!=='cloud'&&S.mode!=='sb'){saveLocal();return}
  const q=Q[id]||(Q[id]={busy:false,again:false});
  if(q.busy){q.again=true;return}
  run(id);
@@ -307,7 +307,7 @@ async function run(id){
  q.busy=false;
  if(q.again)run(id);else{delete Q[id];if(!Object.keys(Q).length)setSync('saved')}
 }
-async function write(id){const b=bodyFor(id);if(id.startsWith('m-')&&!Object.keys(b.days).length)return col.doc(id).delete();return col.doc(id).set(b)}
+async function write(id){if(S.mode==='sb')return sbWrite(id);const b=bodyFor(id);if(id.startsWith('m-')&&!Object.keys(b.days).length)return col.doc(id).delete();return col.doc(id).set(b)}
 function fail(e){const c=e&&e.code;setSync('err','Not saved');toast(c==='quota_exceeded'?'Storage is full — export a backup and clear old data.':'Couldn’t save that change. Check your connection and try again.')}
 function setSync(s,txt){const el=document.getElementById('sync');if(!el)return;el.className='sync '+s;el.querySelector('span').textContent=txt||({saving:'Saving…',saved:'All changes saved',local:'Saved on this device',err:'Offline',loading:'Loading…'}[s])}
 function seedIfNeeded(hasSettings){
@@ -315,6 +315,7 @@ function seedIfNeeded(hasSettings){
  const t=now();S.settings={...DEF,startDate:iso(t.y,t.m,1)};save('settings');
 }
 async function initStore(){
+ if(STANDALONE){return sbInit()}
  let db=null,user=null,id=null;
  try{if(window.claude&&claude.use){[db,user]=await Promise.all([claude.use('db'),claude.use('user')]);id=user?await user.id():null}}catch(e){}
  try{if(window.claude&&claude.use)claude.use('downloads').then(d=>{S.dl=d;if(S.ready)render()}).catch(()=>{})}catch(e){}
@@ -336,6 +337,93 @@ async function initStore(){
   seedIfNeeded(S.seeded);setSync('local');S.ready=true;render();
  }
 }
+
+
+/* ---------- Supabase sync (website & iPhone app share these tables) ---------- */
+const SB_URL='https://fibzdavatlvqdtzwhlhx.supabase.co';
+const SB_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZpYnpkYXZhdGx2cWR0endobGh4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIyMjM4NzIsImV4cCI6MjEwNzc5OTg3Mn0._UIbgsUX-ZoLTbBiPTGf-y0VThX0SpSGcq5F2ALlY5A';
+let sb=null,sbUser=null,sbTimer=null,sbChan=null;
+function chk(r){if(r&&r.error)throw r.error}
+function localFallback(){
+ S.mode='local';
+ try{const raw=JSON.parse(localStorage.getItem(LS)||'null');if(raw){apply('settings',raw.settings||{});S.payments=raw.payments||[];S.months=raw.months||{};S.seeded=true}}catch(e){}
+ seedIfNeeded(S.seeded);setSync('local');S.ready=true;render();
+}
+async function sbInit(){
+ try{await loadScript('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js')}catch(e){return localFallback()}
+ if(!window.supabase||!window.supabase.createClient)return localFallback();
+ sb=window.supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
+ sb.auth.onAuthStateChange((ev,session)=>{
+  if(ev==='SIGNED_OUT'){sbUser=null;if(sbChan){sb.removeChannel(sbChan);sbChan=null}S.mode='auth';S.months={};S.payments=[];S.settings={...DEF};S.ready=true;setSync('local','Signed out');render()}
+  else if(session&&!sbUser&&(ev==='SIGNED_IN'||ev==='INITIAL_SESSION'))sbStart(session.user);
+ });
+ let session=null;try{session=(await sb.auth.getSession()).data.session}catch(e){}
+ if(session){if(!sbUser)await sbStart(session.user)}else if(!sbUser){S.mode='auth';S.ready=true;setSync('local','Not signed in');render()}
+}
+async function sbStart(user){
+ if(sbUser&&sbUser.id===user.id)return;
+ sbUser=user;S.mode='sb';S.ready=false;setSync('loading');render();
+ await sbPull(true);
+ const f='user_id=eq.'+user.id;
+ sbChan=sb.channel('milkbook-'+user.id)
+  .on('postgres_changes',{event:'*',schema:'public',table:'milkbook_days',filter:f},sbPoke)
+  .on('postgres_changes',{event:'*',schema:'public',table:'milkbook_payments',filter:f},sbPoke)
+  .on('postgres_changes',{event:'*',schema:'public',table:'milkbook_settings',filter:f},sbPoke)
+  .subscribe();
+}
+function sbPoke(){clearTimeout(sbTimer);sbTimer=setTimeout(()=>{if(Object.keys(Q).length)sbPoke();else sbPull(false)},600)}
+window.addEventListener('focus',()=>{if(S.mode==='sb')sbPoke()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&S.mode==='sb')sbPoke()});
+function rowToRec(r){return{s:r.status||'',q:+r.qty||0,p:+r.price||0,note:r.note||'',adj:!!r.special,t:Date.parse(r.updated_at)||0}}
+async function sbPull(first){
+ try{
+  const [d,p,s]=await Promise.all([sb.from('milkbook_days').select('*'),sb.from('milkbook_payments').select('*'),sb.from('milkbook_settings').select('*').maybeSingle()]);
+  chk(d);chk(p);chk(s);
+  if(first&&!d.data.length&&!p.data.length&&!s.data){
+   S.netErr=false;S.ready=true;
+   let raw=null;try{raw=JSON.parse(localStorage.getItem(LS)||'null')}catch(e){}
+   if(raw&&(Object.keys(raw.months||{}).length||(raw.payments||[]).length)){await replaceAll({settings:clean({...DEF,...(raw.settings||{})}),months:raw.months||{},payments:raw.payments||[]});toast('Records saved in this browser were added to your account');return}
+   const t=now();S.settings={...DEF,startDate:iso(t.y,t.m,1)};S.months={};S.payments=[];save('settings');render();return;
+  }
+  const months={};
+  for(const r of d.data){const pi=parseIso(r.key);if(!pi)continue;const k=mkey(pi.y,pi.m);(months[k]||(months[k]={}))[pi.d]=rowToRec(r)}
+  const keep={};for(const k in Q)if(k.startsWith('m-'))keep[k]=S.months[k];
+  S.months=months;for(const k in keep){if(keep[k]&&Object.keys(keep[k]).length)S.months[k]=keep[k];else delete S.months[k]}
+  if(!Q.payments)S.payments=p.data.map(r=>({id:r.id,amount:+r.amount,date:r.date_key,method:r.method||'Cash',note:r.note||'',t:Date.parse(r.created_at)||0}));
+  if(!Q.settings&&s.data)S.settings=clean({...DEF,...(s.data.data||{})});
+  S.netErr=false;S.ready=true;if(!Object.keys(Q).length)setSync('saved','Synced');
+  const typing=document.activeElement&&document.activeElement.closest&&document.activeElement.closest('#setf');
+  if(!typing&&!layer.innerHTML)render();
+ }catch(e){S.netErr=true;S.ready=true;setSync('err','Offline');render()}
+}
+async function sbWrite(id){
+ const uid=sbUser.id,stamp=new Date().toISOString();
+ if(id==='settings'){chk(await sb.from('milkbook_settings').upsert({user_id:uid,data:S.settings,updated_at:stamp}));return}
+ if(id==='payments'){
+  const rows=S.payments.map(p=>({user_id:uid,id:String(p.id),date_key:p.date,amount:+p.amount,method:p.method||'Cash',note:p.note||''}));
+  if(rows.length)chk(await sb.from('milkbook_payments').upsert(rows));
+  let q=sb.from('milkbook_payments').delete().eq('user_id',uid);
+  if(rows.length)q=q.not('id','in','('+rows.map(r=>JSON.stringify(r.id)).join(',')+')');
+  chk(await q);return;
+ }
+ const pre=id.slice(2),days=S.months[id]||{};
+ const rows=Object.keys(days).map(d=>{const r=days[d];return{user_id:uid,key:`${pre}-${pad(+d)}`,status:['d','n'].includes(r.s)?r.s:'',qty:+r.q||0,price:+r.p||0,note:r.note||'',special:!!r.adj,updated_at:stamp}});
+ if(rows.length)chk(await sb.from('milkbook_days').upsert(rows));
+ let q=sb.from('milkbook_days').delete().eq('user_id',uid).like('key',pre+'-%');
+ if(rows.length)q=q.not('key','in','('+rows.map(r=>r.key).join(',')+')');
+ chk(await q);
+}
+function vAuth(){const up=S.authMode==='up';return `<section class="view"><div class="card" style="max-width:460px;margin:5vh auto 0;padding:28px">
+ <h1 style="font-size:28px">${up?'Create your account':'Sign in to MilkBook'}</h1>
+ <p class="muted" style="margin:8px 0 20px">Your deliveries and payments sync between this website and the MilkBook iPhone app.</p>
+ <form id="authf" class="form" novalidate>
+  <label class="field"><span>Email</span><input type="email" name="email" autocomplete="email" inputmode="email" required></label>
+  <label class="field"><span>Password</span><input type="password" name="password" autocomplete="${up?'new-password':'current-password'}" minlength="6" required>${up?'<small>At least 6 characters.</small>':''}</label>
+  <p class="err field" id="aerr" role="alert"></p>
+  <button class="btn pri" type="submit" style="width:100%">${up?'Create account':'Sign in'}</button>
+ </form>
+ <button class="btn ghost" data-act="authswitch" style="margin-top:10px;width:100%">${up?'I already have an account':'New here? Create an account'}</button>
+ </div></section>`}
 
 /* ---------- calculations ---------- */
 function startNum(){const p=parseIso(S.settings.startDate);return p?num(p.y,p.m,p.d):0}
@@ -654,8 +742,8 @@ function vSetup(){
   </div></div>
   <div class="row" style="justify-content:flex-end;border-top:1px solid var(--line);padding-top:18px"><p class="err field" id="serr" role="alert" style="margin-inline-end:auto"></p><button class="btn pri" type="submit">Save settings</button></div>
  </form>
- <div class="card" style="margin-top:16px"><div class="sect" style="padding:4px 0 0;border:0"><div><h3>Your data</h3><p class="small muted">${S.mode==='cloud'?'Saved to your account — it stays after refresh and on every device you open MilkBook from.':'Saved in this browser only — use the same browser each time, and download a backup now and then.'}</p></div>
-  <div class="row">${S.dl||STANDALONE?`<button class="btn" data-act="backup">${ico(I.dl)} Download backup</button>`:''}<label class="btn">${ico(I.plus)} Restore backup<input type="file" accept=".json,application/json" data-act="restore" hidden></label><button class="btn danger" data-act="reset">${ico(I.trash)} Erase all data</button></div></div></div>
+ <div class="card" style="margin-top:16px"><div class="sect" style="padding:4px 0 0;border:0"><div><h3>Your data</h3><p class="small muted">${S.mode==='sb'?`Synced to ${esc(sbUser&&sbUser.email||'your account')} — the same records appear on the MilkBook iPhone app and any browser you sign in on.`:S.mode==='cloud'?'Saved to your account — it stays after refresh and on every device you open MilkBook from.':'Saved in this browser only — use the same browser each time, and download a backup now and then.'}</p></div>
+  <div class="row">${S.dl||STANDALONE?`<button class="btn" data-act="backup">${ico(I.dl)} Download backup</button>`:''}<label class="btn">${ico(I.plus)} Restore backup<input type="file" accept=".json,application/json" data-act="restore" hidden></label>${S.mode==='sb'?`<button class="btn" data-act="signout">Sign out</button>`:''}<button class="btn danger" data-act="reset">${ico(I.trash)} Erase all data</button></div></div></div>
  </section>`;
 }
 
@@ -725,7 +813,8 @@ function render(){
  if(!S.ready)return;
  const app=document.getElementById('app');ro.disconnect();
  const net=S.netErr?`<div class="banner err"><div><b>Can’t reach your saved records right now.</b> <span class="muted">What you see may be out of date, and changes may not save until you’re back online.</span></div></div>`:'';
- const local=S.mode==='local'?`<div class="banner warn"><div><b>Saving on this device only.</b> <span class="muted">${STANDALONE?'Records stay in this browser. Download a backup from Settings now and then.':'Sign in to Claude to keep your records across devices.'}</span></div></div>`:'';
+ const local=S.mode==='local'?`<div class="banner warn"><div><b>Saving on this device only.</b> <span class="muted">${STANDALONE?'Couldn’t reach the sync service, so records are kept in this browser for now.':'Sign in to Claude to keep your records across devices.'}</span></div></div>`:'';
+ if(S.mode==='auth'){app.innerHTML=vAuth();return}
  app.innerHTML=net+local+({dashboard:vDashboard,calendar:vCalendar,payments:vPayments,reports:vReports,setup:vSetup}[S.view])();
  app.querySelectorAll('[data-chart=daily]').forEach(f=>{ro.observe(f);drawDaily(f)});
  S.pop=null;
@@ -756,6 +845,8 @@ document.addEventListener('click',async e=>{
  else if(a==='repcal'){S.cal={...S.rep};location.hash='calendar'}
  else if(a==='xxls')exportXlsx();else if(a==='xpdf')exportPdf();else if(a==='xcsv')copyTable();
  else if(a==='backup')saveFile(`MilkBook-backup-${iso(now().y,now().m,now().d)}.json`,JSON.stringify({app:'MilkBook',v:1,settings:S.settings,months:S.months,payments:S.payments},null,1));
+ else if(a==='authswitch'){S.authMode=S.authMode==='up'?'in':'up';render()}
+ else if(a==='signout'){if(await confirmBox('Sign out?','Your records stay safe in your account. Sign in again to see them.','Sign out',false)){try{await sb.auth.signOut()}catch(e){}}}
  else if(a==='reset'){if(await confirmBox('Erase all MilkBook data?','Every delivery, payment and setting will be permanently deleted. Download a backup first if you might need it.','Erase everything',true)){await replaceAll({settings:{...DEF,startDate:iso(now().y,now().m,1)},months:{},payments:[]});toast('All data erased')}}
 });
 document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches('.li.click')){e.preventDefault();e.target.click()}});
@@ -771,9 +862,23 @@ document.addEventListener('change',async e=>{
 async function replaceAll(d){
  const old=Object.keys(S.months);S.settings=d.settings;S.payments=d.payments;S.months={};
  for(const k in d.months)if(/^m-\d{4}-\d{2}$/.test(k))S.months[k]=d.months[k];
- if(S.mode==='cloud'){for(const k of old)if(!S.months[k]){try{await col.doc(k).delete()}catch(e){}}for(const k in S.months)save(k);save('settings');save('payments')}else saveLocal();
+ if(S.mode==='cloud'||S.mode==='sb'){for(const k of old)if(!S.months[k]){if(S.mode==='sb')save(k);else{try{await col.doc(k).delete()}catch(e){}}}for(const k in S.months)save(k);save('settings');save('payments')}else saveLocal();
  render();
 }
+document.addEventListener('submit',async e=>{
+ if(e.target.id!=='authf')return;e.preventDefault();const f=e.target,err=f.querySelector('#aerr'),btn=f.querySelector('button[type=submit]');
+ const email=f.email.value.trim(),password=f.password.value;
+ if(!/^\S+@\S+\.\S+$/.test(email)){err.textContent='Enter a valid email address.';f.email.focus();return}
+ if(password.length<6){err.textContent='Password must be at least 6 characters.';f.password.focus();return}
+ btn.disabled=true;err.textContent='';
+ try{
+  if(S.authMode==='up'){
+   const {data,error}=await sb.auth.signUp({email,password});if(error)throw error;
+   if(!data.session){S.authMode='in';render();toast('Account created. Check your email for a confirmation link, then sign in here.');return}
+  }else{const {error}=await sb.auth.signInWithPassword({email,password});if(error)throw error}
+ }catch(x){err.textContent=/confirm/i.test(x.message||'')?'Please confirm your email first — check your inbox for the link.':/invalid/i.test(x.message||'')?'Email or password is incorrect.':(x.message||'Couldn’t sign in. Check your connection.')}
+ btn.disabled=false;
+});
 document.addEventListener('submit',e=>{
  if(e.target.id!=='setf')return;e.preventDefault();const f=e.target,err=f.querySelector('#serr');
  const price=r2(f.price.value),qty=r2(f.qty.value),sched=[...f.querySelectorAll('[name=sched]:checked')].map(c=>+c.value);

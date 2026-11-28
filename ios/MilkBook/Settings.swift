@@ -39,6 +39,7 @@ struct SettingsData: Codable, Equatable {
     }
 }
 
+@MainActor
 @Observable
 final class SettingsStore {
     static let shared = SettingsStore()
@@ -58,7 +59,7 @@ final class SettingsStore {
         }
     }
 
-    func save() {
+    func save(sync: Bool = true) {
         var d = data
         if !(d.price >= 0) { d.price = 0 }
         if !(d.qty > 0) { d.qty = 1 }
@@ -69,5 +70,6 @@ final class SettingsStore {
         if let raw = try? JSONEncoder().encode(d) {
             UserDefaults.standard.set(raw, forKey: SettingsStore.storageKey)
         }
+        if sync { SyncService.shared.settingsChanged() }
     }
 }

@@ -10,6 +10,9 @@ struct SettingsView: View {
     @State private var importing = false
     @State private var pendingRestore: BackupFile?
     @State private var confirmErase = false
+    @State private var showAuth = false
+    @State private var confirmSignOut = false
+    @Environment(SyncService.self) private var sync
 
     private let weekdays = ["S", "M", "T", "W", "T", "F", "S"]
     private let weekdayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
@@ -18,6 +21,34 @@ struct SettingsView: View {
         @Bindable var store = store
         NavigationStack {
             Form {
+                Section {
+                    if let s = sync.session {
+                        LabeledContent("Account", value: s.email)
+                        HStack {
+                            Label(sync.statusText, systemImage: syncIcon)
+                                .font(.subheadline)
+                                .foregroundStyle(syncColor)
+                            Spacer()
+                            Button("Sync now") { Task { await sync.sync() } }
+                                .disabled(sync.state == .syncing)
+                        }
+                        Button("Sign out", role: .destructive) { confirmSignOut = true }
+                    } else {
+                        Button {
+                            showAuth = true
+                        } label: {
+                            Label("Sign in to sync with the website", systemImage: "arrow.triangle.2.circlepath")
+                                .fontWeight(.semibold)
+                        }
+                    }
+                } header: {
+                    Text("Sync")
+                } footer: {
+                    Text(sync.isSignedIn
+                         ? "Changes sync with the MilkBook website and any other device signed in to this account."
+                         : "Sign in with the same account as the MilkBook website to keep both in sync.")
+                }
+
                 Section("Milkman") {
                     TextField("Name, e.g. Ramesh Dairy", text: $store.data.name)
                         .textContentType(.name)
@@ -130,7 +161,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Your data")
                 } footer: {
-                    Text("Records are saved on this iPhone. Backups use the same file format as the MilkBook web app, so you can move records between them.")
+                    Text("Records are saved on this iPhone\(sync.isSignedIn ? " and synced to your account" : ""). Backups use the same file format as the MilkBook web app, so you can move records between them.")
                 }
             }
             .navigationTitle("Settings")
@@ -141,6 +172,12 @@ struct SettingsView: View {
                 }
             }
             .sheet(item: $share) { ShareSheet(items: [$0.url]).ignoresSafeArea() }
+            .sheet(isPresented: $showAuth) { AuthSheet() }
+            .confirmationDialog("Sign out of sync?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                Button("Sign out", role: .destructive) { sync.signOut() }
+            } message: {
+                Text("Your records stay on this iPhone and in your account. Sign in again to resume syncing.")
+            }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
                 switch result {
                 case .success(let url):
@@ -169,6 +206,24 @@ struct SettingsView: View {
             } message: {
                 Text("Every delivery, payment and setting will be permanently deleted. Export a backup first if you might need it.")
             }
+        }
+    }
+
+    private var syncIcon: String {
+        switch sync.state {
+        case .synced: return "checkmark.icloud"
+        case .syncing: return "arrow.triangle.2.circlepath"
+        case .offline: return "icloud.slash"
+        case .failed: return "exclamationmark.icloud"
+        default: return "icloud"
+        }
+    }
+
+    private var syncColor: Color {
+        switch sync.state {
+        case .synced: return .okGreen
+        case .offline, .failed: return .missRed
+        default: return .secondary
         }
     }
 

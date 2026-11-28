@@ -28,12 +28,14 @@ enum Actions {
             ctx.insert(DayEntry(key: ymd.key, status: e.status, qty: e.qty, price: e.price, note: e.note, special: e.special))
         }
         try? ctx.save()
+        SyncService.shared.dayChanged(ymd.key)
     }
 
     static func remove(_ ymd: YMD, _ ctx: ModelContext) {
         if let e = fetch(ymd.key, ctx) {
             ctx.delete(e)
             try? ctx.save()
+            SyncService.shared.dayChanged(ymd.key)
         }
     }
 
@@ -85,7 +87,8 @@ final class Toaster {
             self.undo = undo
         }
         let wait: Double = undo == nil ? 2.5 : 5
-        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
             guard let self, self.token == mine else { return }
             self.hide()
         }

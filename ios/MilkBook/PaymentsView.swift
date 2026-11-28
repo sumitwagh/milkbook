@@ -67,6 +67,7 @@ struct PaymentsView: View {
                     }
                 }
             }
+            .refreshable { await SyncService.shared.sync() }
             .navigationTitle("Payments")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -107,10 +108,12 @@ struct PaymentsView: View {
         let copy = (p.uid, p.dateKey, p.amount, p.method, p.note)
         ctx.delete(p)
         try? ctx.save()
+        SyncService.shared.paymentChanged(copy.0)
         let context = ctx
         toaster.show("Payment deleted") {
             context.insert(Payment(uid: copy.0, dateKey: copy.1, amount: copy.2, method: copy.3, note: copy.4))
             try? context.save()
+            SyncService.shared.paymentChanged(copy.0)
         }
     }
 }
@@ -210,15 +213,19 @@ struct PaymentEditor: View {
         if let p = payment {
             p.amount = round2(a); p.dateKey = key; p.method = method; p.note = trimmed
             try? ctx.save()
+            SyncService.shared.paymentChanged(p.uid)
             toaster.show("Payment updated")
         } else {
             let p = Payment(dateKey: key, amount: round2(a), method: method, note: trimmed)
             ctx.insert(p)
             try? ctx.save()
+            let id = p.uid
+            SyncService.shared.paymentChanged(id)
             let context = ctx
             toaster.show("Payment of \(rupees(a)) recorded") {
                 context.delete(p)
                 try? context.save()
+                SyncService.shared.paymentChanged(id)
             }
         }
         Actions.haptic()
