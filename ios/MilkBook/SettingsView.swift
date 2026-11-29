@@ -56,6 +56,10 @@ struct SettingsView: View {
                          : "Sign in with the same account as the MilkBook website to keep both in sync.")
                 }
 
+                if sync.isSignedIn {
+                    HouseholdSection()
+                }
+
                 Section("Milkman") {
                     TextField("Name, e.g. Ramesh Dairy", text: $store.data.name)
                         .textContentType(.name)

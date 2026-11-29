@@ -31,8 +31,24 @@ enum SyncError: LocalizedError {
     }
 }
 
+struct HouseholdInfo: Codable, Equatable {
+    var id: String
+    var invite_code: String
+    var role: String
+    var member_count: Int?
+    var isOwner: Bool { role == "owner" }
+}
+
+struct HouseholdMember: Codable, Identifiable, Equatable {
+    var user_id: String
+    var email: String?
+    var role: String
+    var is_me: Bool
+    var id: String { user_id }
+}
+
 private struct DayRow: Codable {
-    var user_id: String?
+    var household_id: String?
     var key: String
     var status: String
     var qty: Double
@@ -43,7 +59,7 @@ private struct DayRow: Codable {
 }
 
 private struct PayRow: Codable {
-    var user_id: String?
+    var household_id: String?
     var id: String
     var date_key: String
     var amount: Double
@@ -52,7 +68,7 @@ private struct PayRow: Codable {
 }
 
 private struct SettingsRow: Codable {
-    var user_id: String?
+    var household_id: String?
     var data: WebSettings
     var updated_at: String?
 }
@@ -68,6 +84,8 @@ final class SyncService {
 
     var session: AuthSession?
     var state: State = .signedOut
+    var household: HouseholdInfo?
+    var members: [HouseholdMember] = []
     var isSignedIn: Bool { session != nil }
 
     private var pendingDays: Set<String> = []
@@ -85,7 +103,18 @@ final class SyncService {
         pendingPayments = Set(defaults.stringArray(forKey: "sync.pendingPayments") ?? [])
         pendingSettings = defaults.bool(forKey: "sync.pendingSettings")
         needsInitialMerge = defaults.bool(forKey: "sync.needsInitialMerge")
+        if let raw = defaults.data(forKey: "sync.household") {
+            household = try? JSONDecoder().decode(HouseholdInfo.self, from: raw)
+        }
         state = session == nil ? .signedOut : .idle
+    }
+
+    private func saveHousehold() {
+        if let h = household, let raw = try? JSONEncoder().encode(h) {
+            defaults.set(raw, forKey: "sync.household")
+        } else {
+            defaults.removeObject(forKey: "sync.household")
+        }
     }
 
     var statusText: String {
@@ -147,6 +176,7 @@ final class SyncService {
         state = .syncing
         let ctx = DataStore.container.mainContext
         do {
+            try await ensureHousehold(ctx)
             if needsInitialMerge { try await initialMerge(ctx) }
             try await push(ctx)
             if pullAfter { try await pull(ctx) }
@@ -180,36 +210,103 @@ final class SyncService {
         persistPending()
     }
 
+    // MARK: - Household
+
+    /// Makes sure we know which household's records to sync; switches records if it changed elsewhere.
+    private func ensureHousehold(_ ctx: ModelContext) async throws {
+        let info = try JSONDecoder().decode(HouseholdInfo.self, from: try await rpc("milkbook_my_household"))
+        if let current = household, current.id != info.id {
+            wipeLocal(ctx)
+        }
+        if household != info {
+            household = info
+            saveHousehold()
+        }
+        await refreshMembers()
+    }
+
+    /// Replaces this phone's records with the household's (used after joining, leaving or being removed).
+    private func wipeLocal(_ ctx: ModelContext) {
+        for e in (try? ctx.fetch(FetchDescriptor<DayEntry>())) ?? [] { ctx.delete(e) }
+        for p in (try? ctx.fetch(FetchDescriptor<Payment>())) ?? [] { ctx.delete(p) }
+        try? ctx.save()
+        pendingDays = []
+        pendingPayments = []
+        pendingSettings = false
+        needsInitialMerge = false
+        persistPending()
+    }
+
+    func refreshMembers() async {
+        guard let data = try? await rpc("milkbook_member_list"),
+              let list = try? JSONDecoder().decode([HouseholdMember].self, from: data) else { return }
+        if list != members { members = list }
+    }
+
+    func joinHousehold(code: String) async throws {
+        let clean = code.trimmingCharacters(in: .whitespaces).uppercased()
+        let data = try await rpc("milkbook_join", ["code": clean])
+        let info = try JSONDecoder().decode(HouseholdInfo.self, from: data)
+        await switchTo(info)
+    }
+
+    func leaveHousehold() async throws {
+        let info = try JSONDecoder().decode(HouseholdInfo.self, from: try await rpc("milkbook_leave"))
+        await switchTo(info)
+    }
+
+    func removeMember(_ id: String) async throws {
+        _ = try await rpc("milkbook_remove_member", ["member": id])
+        await refreshMembers()
+    }
+
+    func newInviteCode() async throws {
+        household = try JSONDecoder().decode(HouseholdInfo.self, from: try await rpc("milkbook_new_code"))
+        saveHousehold()
+    }
+
+    private func switchTo(_ info: HouseholdInfo) async {
+        wipeLocal(DataStore.container.mainContext)
+        household = info
+        saveHousehold()
+        await refreshMembers()
+        await sync()
+    }
+
+    private func rpc(_ name: String, _ args: [String: String] = [:]) async throws -> Data {
+        try await rest("POST", "rpc/\(name)", body: try JSONSerialization.data(withJSONObject: args))
+    }
+
     private func push(_ ctx: ModelContext) async throws {
-        guard let uid = session?.userId else { throw SyncError.signedOut }
+        guard let hh = household?.id else { throw SyncError.message("Couldn’t find your household.") }
         let enc = JSONEncoder()
         let stamp = ISO8601DateFormatter().string(from: Date())
         for key in pendingDays {
             if let e = Actions.fetch(key, ctx) {
-                let row = DayRow(user_id: uid, key: key, status: e.status, qty: e.qty, price: e.price,
+                let row = DayRow(household_id: hh, key: key, status: e.status, qty: e.qty, price: e.price,
                                  note: e.note, special: e.special, updated_at: stamp)
                 try await rest("POST", "milkbook_days", body: try enc.encode([row]),
                                prefer: "resolution=merge-duplicates,return=minimal")
             } else {
-                try await rest("DELETE", "milkbook_days", query: "key=eq.\(key)")
+                try await rest("DELETE", "milkbook_days", query: "household_id=eq.\(hh)&key=eq.\(key)")
             }
             pendingDays.remove(key)
             persistPending()
         }
         for id in pendingPayments {
             if let p = fetchPayment(id, ctx) {
-                let row = PayRow(user_id: uid, id: p.uid, date_key: p.dateKey, amount: p.amount, method: p.method, note: p.note)
+                let row = PayRow(household_id: hh, id: p.uid, date_key: p.dateKey, amount: p.amount, method: p.method, note: p.note)
                 try await rest("POST", "milkbook_payments", body: try enc.encode([row]),
                                prefer: "resolution=merge-duplicates,return=minimal")
             } else {
                 let q = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? id
-                try await rest("DELETE", "milkbook_payments", query: "id=eq.\(q)")
+                try await rest("DELETE", "milkbook_payments", query: "household_id=eq.\(hh)&id=eq.\(q)")
             }
             pendingPayments.remove(id)
             persistPending()
         }
         if pendingSettings {
-            let row = SettingsRow(user_id: uid, data: Self.toWeb(SettingsStore.shared.data), updated_at: stamp)
+            let row = SettingsRow(household_id: hh, data: Self.toWeb(SettingsStore.shared.data), updated_at: stamp)
             try await rest("POST", "milkbook_settings", body: try enc.encode([row]),
                            prefer: "resolution=merge-duplicates,return=minimal")
             pendingSettings = false
@@ -443,6 +540,9 @@ final class SyncService {
 
     private func signOutLocally() {
         session = nil
+        household = nil
+        members = []
+        saveHousehold()
         Keychain.delete()
         pendingDays = []
         pendingPayments = []
@@ -584,6 +684,143 @@ struct AuthSheet: View {
             error = "No internet connection."
         } catch {
             self.error = error.localizedDescription
+        }
+        busy = false
+    }
+}
+
+// MARK: - Household screen section
+
+struct HouseholdSection: View {
+    @Environment(SyncService.self) private var sync
+    @Environment(Toaster.self) private var toaster
+    @State private var code = ""
+    @State private var busy = false
+    @State private var confirmJoin = false
+    @State private var confirmLeave = false
+    @State private var removing: HouseholdMember?
+    @FocusState private var codeFocused: Bool
+
+    private var inviteText: String {
+        "Join our MilkBook household: open https://milkbook-tau.vercel.app or the MilkBook iPhone app, sign in with your email, go to Settings → Household and enter code \(sync.household?.invite_code ?? "")"
+    }
+
+    var body: some View {
+        Section {
+            ForEach(sync.members) { m in
+                HStack(spacing: 10) {
+                    Text(String((m.email ?? "?").prefix(1)).uppercased())
+                        .font(.footnote.weight(.bold))
+                        .foregroundStyle(m.role == "owner" ? Color.brand : Color.okGreen)
+                        .frame(width: 30, height: 30)
+                        .background((m.role == "owner" ? Color.brand : Color.okGreen).opacity(0.14), in: Circle())
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(m.email ?? "Member").font(.subheadline).lineLimit(1)
+                        Text(m.role == "owner" ? "Owner" : "Member").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    if m.is_me {
+                        Text("You").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    } else if sync.household?.isOwner == true {
+                        Button("Remove", role: .destructive) { removing = m }
+                            .font(.footnote.weight(.semibold))
+                            .buttonStyle(.borderless)
+                    }
+                }
+            }
+
+            if let h = sync.household {
+                if h.isOwner {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Invite code").font(.caption).foregroundStyle(.secondary)
+                            Text(h.invite_code)
+                                .font(.title3.weight(.bold).monospaced())
+                                .tracking(3)
+                                .textSelection(.enabled)
+                        }
+                        Spacer()
+                        ShareLink(item: inviteText) {
+                            Label("Invite", systemImage: "square.and.arrow.up")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                    Button("Make a new invite code") {
+                        Task { await run { try await sync.newInviteCode() } success: { "New invite code ready" } }
+                    }
+                    .font(.subheadline)
+                    if sync.members.count <= 1 {
+                        HStack {
+                            TextField("Join with a code", text: $code)
+                                .textInputAutocapitalization(.characters)
+                                .autocorrectionDisabled()
+                                .focused($codeFocused)
+                                .submitLabel(.join)
+                                .onSubmit { askJoin() }
+                                .onChange(of: code) { code = String(code.uppercased().prefix(6)) }
+                            Button("Join") { askJoin() }
+                                .font(.subheadline.weight(.semibold))
+                                .buttonStyle(.borderless)
+                                .disabled(code.count != 6 || busy)
+                        }
+                    }
+                } else {
+                    Button("Leave household", role: .destructive) { confirmLeave = true }
+                }
+            }
+        } header: {
+            Text("Household")
+        } footer: {
+            Text(sync.household?.isOwner == true
+                 ? "Share MilkBook with family. They sign in with their own email and enter your code; everyone then sees and edits the same records."
+                 : "You’re sharing this household’s records with everyone in it.")
+        }
+        .task { await sync.refreshMembers() }
+        .confirmationDialog("Join this household?", isPresented: $confirmJoin, titleVisibility: .visible) {
+            Button("Join") {
+                let c = code
+                Task { await run { try await sync.joinHousehold(code: c) } success: { "You joined the household" }; code = "" }
+            }
+        } message: {
+            Text("Your current MilkBook records will be replaced with the shared household’s records.")
+        }
+        .confirmationDialog("Leave this household?", isPresented: $confirmLeave, titleVisibility: .visible) {
+            Button("Leave", role: .destructive) {
+                Task { await run { try await sync.leaveHousehold() } success: { "You left the household" } }
+            }
+        } message: {
+            Text("You’ll stop seeing the shared records and start with an empty MilkBook of your own.")
+        }
+        .confirmationDialog("Remove \(removing?.email ?? "this member")?",
+                            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                            titleVisibility: .visible) {
+            Button("Remove", role: .destructive) {
+                if let m = removing {
+                    Task { await run { try await sync.removeMember(m.user_id) } success: { "Member removed" } }
+                }
+                removing = nil
+            }
+        } message: {
+            Text("They will no longer see or change your records.")
+        }
+    }
+
+    private func askJoin() {
+        codeFocused = false
+        guard code.count == 6 else { toaster.show("Enter the 6-character code you were given."); return }
+        confirmJoin = true
+    }
+
+    private func run(_ work: () async throws -> Void, success: () -> String) async {
+        busy = true
+        do {
+            try await work()
+            toaster.show(success())
+        } catch is URLError {
+            toaster.show("No internet connection.")
+        } catch {
+            toaster.show(error.localizedDescription)
         }
         busy = false
     }

@@ -32,3 +32,8 @@ create policy "own days" on public.milkbook_days for all to authenticated using 
 create policy "own payments" on public.milkbook_payments for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
 create policy "own settings" on public.milkbook_settings for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
 alter publication supabase_realtime add table public.milkbook_days, public.milkbook_payments, public.milkbook_settings;
+
+-- Households (migration "milkbook_households"): records now belong to a household instead of a single user.
+-- Tables milkbook_households and milkbook_members, household_id on every data table, policies scoped to
+-- public.milkbook_hh(), and RPCs: milkbook_my_household, milkbook_member_list, milkbook_join(code),
+-- milkbook_leave, milkbook_remove_member(member), milkbook_new_code. See the migration in Supabase for full SQL.

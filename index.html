@@ -342,7 +342,7 @@ async function initStore(){
 /* ---------- Supabase sync (website & iPhone app share these tables) ---------- */
 const SB_URL='https://fibzdavatlvqdtzwhlhx.supabase.co';
 const SB_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZpYnpkYXZhdGx2cWR0endobGh4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIyMjM4NzIsImV4cCI6MjEwNzc5OTg3Mn0._UIbgsUX-ZoLTbBiPTGf-y0VThX0SpSGcq5F2ALlY5A';
-let sb=null,sbUser=null,sbTimer=null,sbChan=null;
+let sb=null,sbUser=null,sbTimer=null,sbChan=null,sbHH=null,sbMembers=[];
 function chk(r){if(r&&r.error)throw r.error}
 function localFallback(){
  S.mode='local';
@@ -354,7 +354,7 @@ async function sbInit(){
  if(!window.supabase||!window.supabase.createClient)return localFallback();
  sb=window.supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
  sb.auth.onAuthStateChange((ev,session)=>{
-  if(ev==='SIGNED_OUT'){sbUser=null;if(sbChan){sb.removeChannel(sbChan);sbChan=null}S.mode='auth';S.months={};S.payments=[];S.settings={...DEF};S.ready=true;setSync('local','Signed out');render()}
+  if(ev==='SIGNED_OUT'){sbUser=null;sbHH=null;sbMembers=[];if(sbChan){sb.removeChannel(sbChan);sbChan=null}S.mode='auth';S.months={};S.payments=[];S.settings={...DEF};S.ready=true;setSync('local','Signed out');render()}
   else if(session&&!sbUser&&(ev==='SIGNED_IN'||ev==='INITIAL_SESSION'))sbStart(session.user);
  });
  let session=null;try{session=(await sb.auth.getSession()).data.session}catch(e){}
@@ -363,26 +363,48 @@ async function sbInit(){
 async function sbStart(user){
  if(sbUser&&sbUser.id===user.id)return;
  sbUser=user;S.mode='sb';S.ready=false;setSync('loading');render();
+ try{const r=await sb.rpc('milkbook_my_household');chk(r);sbHH=r.data}catch(e){S.netErr=true;S.ready=true;setSync('err','Offline');render();return}
+ await sbLoadMembers();
  await sbPull(true);
- const f='user_id=eq.'+user.id;
- sbChan=sb.channel('milkbook-'+user.id)
+ sbSubscribe();
+}
+function sbSubscribe(){
+ if(sbChan){sb.removeChannel(sbChan);sbChan=null}
+ const f='household_id=eq.'+sbHH.id;
+ sbChan=sb.channel('milkbook-'+sbHH.id)
   .on('postgres_changes',{event:'*',schema:'public',table:'milkbook_days',filter:f},sbPoke)
   .on('postgres_changes',{event:'*',schema:'public',table:'milkbook_payments',filter:f},sbPoke)
   .on('postgres_changes',{event:'*',schema:'public',table:'milkbook_settings',filter:f},sbPoke)
+  .on('postgres_changes',{event:'*',schema:'public',table:'milkbook_members'},()=>sbCheckHousehold(true))
   .subscribe();
 }
-function sbPoke(){clearTimeout(sbTimer);sbTimer=setTimeout(()=>{if(Object.keys(Q).length)sbPoke();else sbPull(false)},600)}
+async function sbLoadMembers(){try{const r=await sb.rpc('milkbook_member_list');chk(r);sbMembers=r.data||[]}catch(e){}}
+/* Re-reads which household this account belongs to; switches records if it changed (joined, left or removed). */
+async function sbCheckHousehold(reloadMembers){
+ try{
+  const r=await sb.rpc('milkbook_my_household');chk(r);
+  if(!sbHH||r.data.id!==sbHH.id){await sbSwitch(r.data);return true}
+  sbHH=r.data;if(reloadMembers){await sbLoadMembers();if(S.view==='setup'&&!layer.innerHTML)render()}
+ }catch(e){}
+ return false;
+}
+async function sbSwitch(info){
+ sbHH=info;for(const k in Q)delete Q[k];
+ S.months={};S.payments=[];S.ready=false;render();
+ await sbLoadMembers();await sbPull(true,true);sbSubscribe();
+}
+function sbPoke(){clearTimeout(sbTimer);sbTimer=setTimeout(async()=>{if(Object.keys(Q).length)sbPoke();else if(!(await sbCheckHousehold(false)))sbPull(false)},600)}
 window.addEventListener('focus',()=>{if(S.mode==='sb')sbPoke()});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&S.mode==='sb')sbPoke()});
 function rowToRec(r){return{s:r.status||'',q:+r.qty||0,p:+r.price||0,note:r.note||'',adj:!!r.special,t:Date.parse(r.updated_at)||0}}
-async function sbPull(first){
+async function sbPull(first,noLocal){
  try{
   const [d,p,s]=await Promise.all([sb.from('milkbook_days').select('*'),sb.from('milkbook_payments').select('*'),sb.from('milkbook_settings').select('*').maybeSingle()]);
   chk(d);chk(p);chk(s);
   if(first&&!d.data.length&&!p.data.length&&!s.data){
    S.netErr=false;S.ready=true;
    let raw=null;try{raw=JSON.parse(localStorage.getItem(LS)||'null')}catch(e){}
-   if(raw&&(Object.keys(raw.months||{}).length||(raw.payments||[]).length)){await replaceAll({settings:clean({...DEF,...(raw.settings||{})}),months:raw.months||{},payments:raw.payments||[]});toast('Records saved in this browser were added to your account');return}
+   if(!noLocal&&raw&&(Object.keys(raw.months||{}).length||(raw.payments||[]).length)){await replaceAll({settings:clean({...DEF,...(raw.settings||{})}),months:raw.months||{},payments:raw.payments||[]});toast('Records saved in this browser were added to your account');return}
    const t=now();S.settings={...DEF,startDate:iso(t.y,t.m,1)};S.months={};S.payments=[];save('settings');render();return;
   }
   const months={};
@@ -397,19 +419,19 @@ async function sbPull(first){
  }catch(e){S.netErr=true;S.ready=true;setSync('err','Offline');render()}
 }
 async function sbWrite(id){
- const uid=sbUser.id,stamp=new Date().toISOString();
- if(id==='settings'){chk(await sb.from('milkbook_settings').upsert({user_id:uid,data:S.settings,updated_at:stamp}));return}
+ const hh=sbHH.id,stamp=new Date().toISOString();
+ if(id==='settings'){chk(await sb.from('milkbook_settings').upsert({household_id:hh,data:S.settings,updated_at:stamp}));return}
  if(id==='payments'){
-  const rows=S.payments.map(p=>({user_id:uid,id:String(p.id),date_key:p.date,amount:+p.amount,method:p.method||'Cash',note:p.note||''}));
+  const rows=S.payments.map(p=>({household_id:hh,id:String(p.id),date_key:p.date,amount:+p.amount,method:p.method||'Cash',note:p.note||''}));
   if(rows.length)chk(await sb.from('milkbook_payments').upsert(rows));
-  let q=sb.from('milkbook_payments').delete().eq('user_id',uid);
+  let q=sb.from('milkbook_payments').delete().eq('household_id',hh);
   if(rows.length)q=q.not('id','in','('+rows.map(r=>JSON.stringify(r.id)).join(',')+')');
   chk(await q);return;
  }
  const pre=id.slice(2),days=S.months[id]||{};
- const rows=Object.keys(days).map(d=>{const r=days[d];return{user_id:uid,key:`${pre}-${pad(+d)}`,status:['d','n'].includes(r.s)?r.s:'',qty:+r.q||0,price:+r.p||0,note:r.note||'',special:!!r.adj,updated_at:stamp}});
+ const rows=Object.keys(days).map(d=>{const r=days[d];return{household_id:hh,key:`${pre}-${pad(+d)}`,status:['d','n'].includes(r.s)?r.s:'',qty:+r.q||0,price:+r.p||0,note:r.note||'',special:!!r.adj,updated_at:stamp}});
  if(rows.length)chk(await sb.from('milkbook_days').upsert(rows));
- let q=sb.from('milkbook_days').delete().eq('user_id',uid).like('key',pre+'-%');
+ let q=sb.from('milkbook_days').delete().eq('household_id',hh).like('key',pre+'-%');
  if(rows.length)q=q.not('key','in','('+rows.map(r=>r.key).join(',')+')');
  chk(await q);
 }
@@ -718,6 +740,19 @@ function vReports(){
  </tbody></table></div></div></section>`;
 }
 
+function vHousehold(){
+ if(S.mode!=='sb'||!sbHH)return '';
+ const owner=sbHH.role==='owner',others=sbMembers.filter(m=>!m.is_me);
+ const rows=sbMembers.map(m=>`<div class="li"><div class="badge ${m.role==='owner'?'tb':'tg'}">${esc((m.email||'?')[0].toUpperCase())}</div><div class="main"><b>${esc(m.email||'Member')}${m.is_me?' <span class="muted small">(you)</span>':''}</b><span class="small muted">${m.role==='owner'?'Owner':'Member'}</span></div>${owner&&!m.is_me?`<button class="btn sm danger" data-act="hhremove" data-id="${esc(m.user_id)}" data-email="${esc(m.email||'')}">Remove</button>`:''}</div>`).join('');
+ return `<div class="card" style="margin-top:16px"><div class="sect" style="padding:4px 0 0;border:0"><div><h3>Household</h3><p class="small muted">Share MilkBook with your family. Everyone in the household sees and edits the same deliveries, payments and settings, on the website and the iPhone app.</p></div>
+ <div class="form">
+  <div class="list">${rows}</div>
+  ${owner?`<div class="field"><span>Invite code</span>
+   <div class="row"><b class="num" style="font-size:28px;letter-spacing:.18em;padding:4px 14px;border:1px dashed var(--line);border-radius:12px">${esc(sbHH.invite_code)}</b><button class="btn sm" data-act="hhcopy">Copy invite</button><button class="btn sm ghost" data-act="hhnewcode">New code</button></div>
+   <small>Ask them to sign in to MilkBook with their own email, open Settings → Household and enter this code.</small></div>`:`<div class="row"><button class="btn sm danger" data-act="hhleave">Leave household</button></div>`}
+  ${owner&&!others.length?`<form id="hhjoin" class="field" novalidate><span>Join someone else’s household</span><div class="row"><input type="text" name="code" maxlength="6" placeholder="6-character code" autocomplete="off" style="max-width:200px;text-transform:uppercase;letter-spacing:.12em"><button class="btn sm" type="submit">Join</button></div><small>Your current records will be replaced by theirs.</small><p class="err field" id="hherr" role="alert"></p></form>`:''}
+ </div></div></div>`;
+}
 function vSetup(){
  const st=S.settings;
  return `<section class="view">
@@ -742,6 +777,7 @@ function vSetup(){
   </div></div>
   <div class="row" style="justify-content:flex-end;border-top:1px solid var(--line);padding-top:18px"><p class="err field" id="serr" role="alert" style="margin-inline-end:auto"></p><button class="btn pri" type="submit">Save settings</button></div>
  </form>
+ ${vHousehold()}
  <div class="card" style="margin-top:16px"><div class="sect" style="padding:4px 0 0;border:0"><div><h3>Your data</h3><p class="small muted">${S.mode==='sb'?`Synced to ${esc(sbUser&&sbUser.email||'your account')} — the same records appear on the MilkBook iPhone app and any browser you sign in on.`:S.mode==='cloud'?'Saved to your account — it stays after refresh and on every device you open MilkBook from.':'Saved in this browser only — use the same browser each time, and download a backup now and then.'}</p></div>
   <div class="row">${S.dl||STANDALONE?`<button class="btn" data-act="backup">${ico(I.dl)} Download backup</button>`:''}<label class="btn">${ico(I.plus)} Restore backup<input type="file" accept=".json,application/json" data-act="restore" hidden></label>${S.mode==='sb'?`<button class="btn" data-act="signout">Sign out</button>`:''}<button class="btn danger" data-act="reset">${ico(I.trash)} Erase all data</button></div></div></div>
  </section>`;
@@ -845,6 +881,10 @@ document.addEventListener('click',async e=>{
  else if(a==='repcal'){S.cal={...S.rep};location.hash='calendar'}
  else if(a==='xxls')exportXlsx();else if(a==='xpdf')exportPdf();else if(a==='xcsv')copyTable();
  else if(a==='backup')saveFile(`MilkBook-backup-${iso(now().y,now().m,now().d)}.json`,JSON.stringify({app:'MilkBook',v:1,settings:S.settings,months:S.months,payments:S.payments},null,1));
+ else if(a==='hhcopy'){const t=`Join our MilkBook household: open https://milkbook-tau.vercel.app (or the MilkBook iPhone app), sign in with your email, go to Settings → Household and enter code ${sbHH.invite_code}`;try{await navigator.clipboard.writeText(t);toast('Invite copied — send it on WhatsApp or SMS')}catch(e){toast('Invite code: '+sbHH.invite_code)}}
+ else if(a==='hhnewcode'){if(await confirmBox('Make a new invite code?','The current code will stop working. People already in the household stay in.','New code',false)){try{const r=await sb.rpc('milkbook_new_code');chk(r);sbHH=r.data;render();toast('New invite code ready')}catch(e){toast(e.message||'Couldn’t change the code.')}}}
+ else if(a==='hhleave'){if(await confirmBox('Leave this household?','You’ll stop seeing the shared records and start with an empty MilkBook of your own.','Leave',true)){try{const r=await sb.rpc('milkbook_leave');chk(r);await sbSwitch(r.data);toast('You left the household')}catch(e){toast(e.message||'Couldn’t leave.')}}}
+ else if(a==='hhremove'){if(await confirmBox('Remove '+(el.dataset.email||'this member')+'?','They will no longer see or change your records.','Remove',true)){try{chk(await sb.rpc('milkbook_remove_member',{member:el.dataset.id}));await sbLoadMembers();render();toast('Member removed')}catch(e){toast(e.message||'Couldn’t remove them.')}}}
  else if(a==='authswitch'){S.authMode=S.authMode==='up'?'in':'up';render()}
  else if(a==='signout'){if(await confirmBox('Sign out?','Your records stay safe in your account. Sign in again to see them.','Sign out',false)){try{await sb.auth.signOut()}catch(e){}}}
  else if(a==='reset'){if(await confirmBox('Erase all MilkBook data?','Every delivery, payment and setting will be permanently deleted. Download a backup first if you might need it.','Erase everything',true)){await replaceAll({settings:{...DEF,startDate:iso(now().y,now().m,1)},months:{},payments:[]});toast('All data erased')}}
@@ -865,6 +905,12 @@ async function replaceAll(d){
  if(S.mode==='cloud'||S.mode==='sb'){for(const k of old)if(!S.months[k]){if(S.mode==='sb')save(k);else{try{await col.doc(k).delete()}catch(e){}}}for(const k in S.months)save(k);save('settings');save('payments')}else saveLocal();
  render();
 }
+document.addEventListener('submit',async e=>{
+ if(e.target.id!=='hhjoin')return;e.preventDefault();const f=e.target,err=f.querySelector('#hherr'),code=f.code.value.trim().toUpperCase();
+ if(!/^[0-9A-F]{6}$/.test(code)){err.textContent='Enter the 6-character code you were given.';f.code.focus();return}
+ if(!(await confirmBox('Join this household?','Your current MilkBook records will be replaced with the shared household’s records.','Join',false)))return;
+ try{const r=await sb.rpc('milkbook_join',{code});chk(r);await sbSwitch(r.data);toast('You joined the household')}catch(x){toast(x.message||'Couldn’t join. Check the code.')}
+});
 document.addEventListener('submit',async e=>{
  if(e.target.id!=='authf')return;e.preventDefault();const f=e.target,err=f.querySelector('#aerr'),btn=f.querySelector('button[type=submit]');
  const email=f.email.value.trim(),password=f.password.value;
