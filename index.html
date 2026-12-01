@@ -4,6 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MilkBook</title>
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#1d5bd6">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="MilkBook">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -48,7 +53,9 @@ p{margin:0}
 .nav svg,.tabs svg{width:20px;height:20px;flex:none}
 .sync{font-size:12.5px;color:var(--muted);display:flex;align-items:center;gap:6px;white-space:nowrap}
 .sync i{width:8px;height:8px;border-radius:50%;background:var(--g)}
-.sync.saving i{background:var(--y)}.sync.err i{background:var(--r)}.sync.local i{background:var(--off)}
+.sync.saving i{background:var(--b);animation:pulse 1s ease-in-out infinite}.sync.err i{background:var(--r)}.sync.local i{background:var(--off)}.sync.offline i{background:var(--y)}
+button.sync{background:none;border:1px solid transparent;border-radius:99px;padding:6px 10px;cursor:pointer;min-height:36px}button.sync:hover{border-color:var(--line);background:var(--card)}button.sync:focus-visible{outline:3px solid color-mix(in srgb,var(--brand) 45%,transparent)}.sync.err{color:var(--r)}
+@keyframes pulse{50%{opacity:.35}}
 main{max-width:1240px;margin:auto;padding:24px max(4vw,16px) 110px}
 .tabs{display:none}
 @media(max-width:860px){
@@ -245,7 +252,7 @@ input:hover,select:hover,textarea:hover{border-color:color-mix(in srgb,var(--ink
   <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="var(--brand)"/><path d="M12.5 6.5h7v3.2l2.6 4.1c.3.5.5 1.1.5 1.7V24a2 2 0 0 1-2 2h-9.2a2 2 0 0 1-2-2v-8.5c0-.6.2-1.2.5-1.7l2.6-4.1z" fill="#fff"/><path d="M9.9 17.5c2-1 4.1-1 6.1 0s4.1 1 6.1 0V24a2 2 0 0 1-2 2h-8.2a2 2 0 0 1-2-2z" fill="#cfe0ff"/><rect x="12" y="5" width="8" height="2.6" rx="1" fill="#cfe0ff"/></svg>
   MilkBook</a>
  <nav class="nav" id="nav" aria-label="Main"></nav>
- <div class="sync local" id="sync" role="status"><i></i><span>Loading…</span></div>
+ <button class="sync local" id="sync" type="button" data-act="syncinfo" aria-live="polite"><i></i><span>Loading…</span></button>
 </div></header>
 <main id="app"><div class="grid hero"><div class="skel" style="min-height:280px"></div><div class="skel" style="min-height:280px"></div></div></main>
 <nav class="tabs" id="tabs" aria-label="Main"></nav>
@@ -295,7 +302,8 @@ function apply(id,data){
 function clean(s){s.price=+s.price>=0?+s.price:60;s.qty=+s.qty>0?+s.qty:1;s.schedule=Array.isArray(s.schedule)?s.schedule.map(Number).filter(n=>n>=0&&n<7):DEF.schedule;s.dueDay=Math.min(28,Math.max(1,+s.dueDay||5));if(!(s.v>=2)){s.autoDeliver=true;s.v=2}s.autoDeliver=!!s.autoDeliver;return s}
 function saveLocal(){try{localStorage.setItem(LS,JSON.stringify({settings:S.settings,months:S.months,payments:S.payments}));setSync('local')}catch(e){setSync('err','Not saved')}}
 function save(id){
- if(S.mode!=='cloud'&&S.mode!=='sb'){saveLocal();return}
+ if(S.mode==='sb'){sbMark(id);return}
+ if(S.mode!=='cloud'){saveLocal();return}
  const q=Q[id]||(Q[id]={busy:false,again:false});
  if(q.busy){q.again=true;return}
  run(id);
@@ -307,9 +315,9 @@ async function run(id){
  q.busy=false;
  if(q.again)run(id);else{delete Q[id];if(!Object.keys(Q).length)setSync('saved')}
 }
-async function write(id){if(S.mode==='sb')return sbWrite(id);const b=bodyFor(id);if(id.startsWith('m-')&&!Object.keys(b.days).length)return col.doc(id).delete();return col.doc(id).set(b)}
+async function write(id){const b=bodyFor(id);if(id.startsWith('m-')&&!Object.keys(b.days).length)return col.doc(id).delete();return col.doc(id).set(b)}
 function fail(e){const c=e&&e.code;setSync('err','Not saved');toast(c==='quota_exceeded'?'Storage is full — export a backup and clear old data.':'Couldn’t save that change. Check your connection and try again.')}
-function setSync(s,txt){const el=document.getElementById('sync');if(!el)return;el.className='sync '+s;el.querySelector('span').textContent=txt||({saving:'Saving…',saved:'All changes saved',local:'Saved on this device',err:'Offline',loading:'Loading…'}[s])}
+function setSync(s,txt){const el=document.getElementById('sync');if(!el)return;el.className='sync '+s;el.querySelector('span').textContent=txt||({saving:'Saving…',saved:'All changes saved',local:'Saved on this device',err:'Offline',offline:'Offline',loading:'Loading…'}[s])}
 function seedIfNeeded(hasSettings){
  if(hasSettings||S.seeded)return;S.seeded=true;
  const t=now();S.settings={...DEF,startDate:iso(t.y,t.m,1)};save('settings');
@@ -354,7 +362,7 @@ async function sbInit(){
  if(!window.supabase||!window.supabase.createClient)return localFallback();
  sb=window.supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
  sb.auth.onAuthStateChange((ev,session)=>{
-  if(ev==='SIGNED_OUT'){sbUser=null;sbHH=null;sbMembers=[];if(sbChan){sb.removeChannel(sbChan);sbChan=null}S.mode='auth';S.months={};S.payments=[];S.settings={...DEF};S.ready=true;setSync('local','Signed out');render()}
+  if(ev==='SIGNED_OUT'){sbUser=null;sbHH=null;sbMembers=[];clearTimeout(E.timer);E=freshEngine();if(sbChan){sb.removeChannel(sbChan);sbChan=null}S.mode='auth';S.months={};S.payments=[];S.settings={...DEF};S.ready=true;setSync('local','Signed out');render()}
   else if(session&&!sbUser&&(ev==='SIGNED_IN'||ev==='INITIAL_SESSION'))sbStart(session.user);
  });
  let session=null;try{session=(await sb.auth.getSession()).data.session}catch(e){}
@@ -362,10 +370,26 @@ async function sbInit(){
 }
 async function sbStart(user){
  if(sbUser&&sbUser.id===user.id)return;
- sbUser=user;S.mode='sb';S.ready=false;setSync('loading');render();
- try{const r=await sb.rpc('milkbook_my_household');chk(r);sbHH=r.data}catch(e){S.netErr=true;S.ready=true;setSync('err','Offline');render();return}
- await sbLoadMembers();
- await sbPull(true);
+ sbUser=user;S.mode='sb';
+ let hh=null;
+ try{const r=await sb.rpc('milkbook_my_household');chk(r);hh=r.data;try{localStorage.setItem('milkbook-hh-'+user.id,JSON.stringify(hh))}catch(_){}}
+ catch(e){try{hh=JSON.parse(localStorage.getItem('milkbook-hh-'+user.id)||'null')}catch(_){}}
+ if(!hh){S.netErr=true;S.ready=true;setSync('err','Can’t connect');render();return}
+ await sbOpenHousehold(hh,false);
+}
+/* Loads a household: cached copy first (works offline), then a full sync with the server. */
+async function sbOpenHousehold(hh,noLocal){
+ sbHH=hh;E=freshEngine();
+ if(loadCache()){S.ready=true;S.netErr=false;render()}else{S.months={};S.payments=[];S.settings={...DEF};S.ready=false;render()}
+ refreshStatus();
+ await sbFlush();
+ // Brand-new household: bring over records kept in this browser before signing in, or start fresh settings.
+ if(E.lastOk&&!E.base.settings&&!E.dirty.settings&&!Object.keys(E.base.days).length&&!Object.keys(E.base.pays).length){
+  let raw=null;try{raw=JSON.parse(localStorage.getItem(LS)||'null')}catch(e){}
+  if(!noLocal&&raw&&(Object.keys(raw.months||{}).length||(raw.payments||[]).length)){await replaceAll({settings:clean({...DEF,...(raw.settings||{})}),months:raw.months||{},payments:raw.payments||[]});toast('Records saved in this browser were added to your account')}
+  else{const t=now();S.settings={...DEF,startDate:iso(t.y,t.m,1)};save('settings');render()}
+ }
+ sbLoadMembers().then(()=>{if(S.view==='setup'&&!layer.innerHTML)render()});
  sbSubscribe();
 }
 function sbSubscribe(){
@@ -389,51 +413,144 @@ async function sbCheckHousehold(reloadMembers){
  return false;
 }
 async function sbSwitch(info){
- sbHH=info;for(const k in Q)delete Q[k];
- S.months={};S.payments=[];S.ready=false;render();
- await sbLoadMembers();await sbPull(true,true);sbSubscribe();
+ try{localStorage.removeItem(cacheKey())}catch(e){}
+ try{localStorage.setItem('milkbook-hh-'+sbUser.id,JSON.stringify(info))}catch(e){}
+ await sbOpenHousehold(info,true);
 }
-function sbPoke(){clearTimeout(sbTimer);sbTimer=setTimeout(async()=>{if(Object.keys(Q).length)sbPoke();else if(!(await sbCheckHousehold(false)))sbPull(false)},600)}
+function sbPoke(){clearTimeout(sbTimer);sbTimer=setTimeout(async()=>{if(!(await sbCheckHousehold(false)))sbFlush()},500)}
 window.addEventListener('focus',()=>{if(S.mode==='sb')sbPoke()});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&S.mode==='sb')sbPoke()});
-function rowToRec(r){return{s:r.status||'',q:+r.qty||0,p:+r.price||0,note:r.note||'',adj:!!r.special,t:Date.parse(r.updated_at)||0}}
-async function sbPull(first,noLocal){
- try{
-  const [d,p,s]=await Promise.all([sb.from('milkbook_days').select('*'),sb.from('milkbook_payments').select('*'),sb.from('milkbook_settings').select('*').maybeSingle()]);
-  chk(d);chk(p);chk(s);
-  if(first&&!d.data.length&&!p.data.length&&!s.data){
-   S.netErr=false;S.ready=true;
-   let raw=null;try{raw=JSON.parse(localStorage.getItem(LS)||'null')}catch(e){}
-   if(!noLocal&&raw&&(Object.keys(raw.months||{}).length||(raw.payments||[]).length)){await replaceAll({settings:clean({...DEF,...(raw.settings||{})}),months:raw.months||{},payments:raw.payments||[]});toast('Records saved in this browser were added to your account');return}
-   const t=now();S.settings={...DEF,startDate:iso(t.y,t.m,1)};S.months={};S.payments=[];save('settings');render();return;
-  }
-  const months={};
-  for(const r of d.data){const pi=parseIso(r.key);if(!pi)continue;const k=mkey(pi.y,pi.m);(months[k]||(months[k]={}))[pi.d]=rowToRec(r)}
-  const keep={};for(const k in Q)if(k.startsWith('m-'))keep[k]=S.months[k];
-  S.months=months;for(const k in keep){if(keep[k]&&Object.keys(keep[k]).length)S.months[k]=keep[k];else delete S.months[k]}
-  if(!Q.payments)S.payments=p.data.map(r=>({id:r.id,amount:+r.amount,date:r.date_key,method:r.method||'Cash',note:r.note||'',t:Date.parse(r.created_at)||0}));
-  if(!Q.settings&&s.data)S.settings=clean({...DEF,...(s.data.data||{})});
-  S.netErr=false;S.ready=true;if(!Object.keys(Q).length)setSync('saved','Synced');
-  const typing=document.activeElement&&document.activeElement.closest&&document.activeElement.closest('#setf');
-  if(!typing&&!layer.innerHTML)render();
- }catch(e){S.netErr=true;S.ready=true;setSync('err','Offline');render()}
+window.addEventListener('online',()=>{if(S.mode==='sb'){E.retry=0;sbFlush()}});
+window.addEventListener('offline',()=>{if(S.mode==='sb'){E.error='offline';refreshStatus()}});
+
+/* ---------- Sync engine ----------
+   E.base  = last version of every record as the server has it ({rec|p|data, v})
+   E.dirty = records changed here and not yet confirmed by the server (value = edit time, ms)
+   Changes are sent with the version they were based on; the server keeps the newest edit when two
+   devices changed the same record, and reports conflicts. Everything is cached for offline use. */
+function freshEngine(){return{base:{days:{},pays:{},settings:null},dirty:{days:{},pays:{},settings:0},cursor:0,busy:false,again:false,lastOk:0,conflicts:0,error:'',retry:0,timer:null,flushT:null}}
+let E=freshEngine();
+const cacheKey=()=>'milkbook-sync-'+(sbHH?sbHH.id:'none');
+function persistE(){try{localStorage.setItem(cacheKey(),JSON.stringify({v:1,months:S.months,payments:S.payments,settings:S.settings,base:E.base,dirty:E.dirty,cursor:E.cursor,lastOk:E.lastOk}))}catch(e){}}
+function loadCache(){
+ try{const c=JSON.parse(localStorage.getItem(cacheKey())||'null');if(!c||c.v!==1)return false;
+  S.months=c.months||{};S.payments=Array.isArray(c.payments)?c.payments:[];S.settings=clean({...DEF,...(c.settings||{})});
+  E.base=c.base||E.base;E.dirty=c.dirty||E.dirty;E.cursor=c.cursor||0;E.lastOk=c.lastOk||0;return true}catch(e){return false}
 }
-async function sbWrite(id){
- const hh=sbHH.id,stamp=new Date().toISOString();
- if(id==='settings'){chk(await sb.from('milkbook_settings').upsert({household_id:hh,data:S.settings,updated_at:stamp}));return}
- if(id==='payments'){
-  const rows=S.payments.map(p=>({household_id:hh,id:String(p.id),date_key:p.date,amount:+p.amount,method:p.method||'Cash',note:p.note||''}));
-  if(rows.length)chk(await sb.from('milkbook_payments').upsert(rows));
-  let q=sb.from('milkbook_payments').delete().eq('household_id',hh);
-  if(rows.length)q=q.not('id','in','('+rows.map(r=>JSON.stringify(r.id)).join(',')+')');
-  chk(await q);return;
+const pendingCount=()=>Object.keys(E.dirty.days).length+Object.keys(E.dirty.pays).length+(E.dirty.settings?1:0);
+const normDay=r=>r?{s:['d','n'].includes(r.s)?r.s:'',q:r.s==='d'?r2(r.q):0,p:r.s==='d'?r2(r.p):0,note:r.note||'',adj:r.s==='d'&&!!r.adj}:null;
+const dayEq=(a,b)=>{a=normDay(a);b=normDay(b);return !a&&!b||(!!a&&!!b&&a.s===b.s&&a.q===b.q&&a.p===b.p&&a.note===b.note&&a.adj===b.adj)};
+const payEq=(a,b)=>!a&&!b||(!!a&&!!b&&String(a.date)===String(b.date)&&r2(a.amount)===r2(b.amount)&&(a.method||'Cash')===(b.method||'Cash')&&(a.note||'')===(b.note||''));
+function localDay(k){const pi=parseIso(k);return pi?((S.months[mkey(pi.y,pi.m)]||{})[pi.d]||null):null}
+function setLocalDay(k,rec){const pi=parseIso(k);if(!pi)return;const mk=mkey(pi.y,pi.m);const m={...(S.months[mk]||{})};if(rec)m[pi.d]={...rec,t:0};else delete m[pi.d];if(Object.keys(m).length)S.months[mk]=m;else delete S.months[mk]}
+/* Called by save(): works out which records differ from the server copy and queues them. */
+function sbMark(id){
+ const t=Date.now();
+ if(id==='settings'){E.dirty.settings=(!E.base.settings||JSON.stringify(E.base.settings.data)!==JSON.stringify(S.settings))?t:0}
+ else if(id==='payments'){
+  const loc={};for(const p of S.payments)loc[String(p.id)]=p;
+  const ids=new Set([...Object.keys(loc),...Object.keys(E.base.pays).filter(i=>E.base.pays[i].p)]);
+  for(const i of ids){const b=E.base.pays[i];if(payEq(loc[i]||null,b?b.p:null))delete E.dirty.pays[i];else E.dirty.pays[i]=t}
+ }else if(/^m-\d{4}-\d{2}$/.test(id)){
+  const pre=id.slice(2),days=S.months[id]||{};
+  const keys=new Set(Object.keys(days).map(d=>pre+'-'+pad(+d)));
+  for(const k in E.base.days)if(k.startsWith(pre+'-')&&E.base.days[k].rec)keys.add(k);
+  for(const k of keys){const b=E.base.days[k];if(dayEq(localDay(k),b?b.rec:null))delete E.dirty.days[k];else E.dirty.days[k]=t}
  }
- const pre=id.slice(2),days=S.months[id]||{};
- const rows=Object.keys(days).map(d=>{const r=days[d];return{household_id:hh,key:`${pre}-${pad(+d)}`,status:['d','n'].includes(r.s)?r.s:'',qty:+r.q||0,price:+r.p||0,note:r.note||'',special:!!r.adj,updated_at:stamp}});
- if(rows.length)chk(await sb.from('milkbook_days').upsert(rows));
- let q=sb.from('milkbook_days').delete().eq('household_id',hh).like('key',pre+'-%');
- if(rows.length)q=q.not('key','in','('+rows.map(r=>r.key).join(',')+')');
- chk(await q);
+ persistE();refreshStatus();
+ clearTimeout(E.flushT);E.flushT=setTimeout(sbFlush,350);
+}
+const isNetErr=e=>navigator.onLine===false||/fetch|network|load failed|timeout|abort/i.test(String(e&&(e.message||e)));
+async function sbFlush(){
+ if(S.mode!=='sb'||!sbHH)return;
+ if(E.busy){E.again=true;return}
+ E.busy=true;E.again=false;clearTimeout(E.timer);clearTimeout(E.flushT);
+ const hhAtStart=sbHH.id;
+ const sent={days:{...E.dirty.days},pays:{...E.dirty.pays},settings:E.dirty.settings};
+ const iso8=ms=>new Date(ms).toISOString();
+ const changes={days:[],payments:[]};
+ for(const k in sent.days){const r=normDay(localDay(k)),b=E.base.days[k];
+  changes.days.push(r?{key:k,status:r.s,qty:r.q,price:r.p,note:r.note,special:r.adj,deleted:false,base_version:b?b.v:null,edited_at:iso8(sent.days[k])}
+                     :{key:k,deleted:true,base_version:b?b.v:null,edited_at:iso8(sent.days[k])})}
+ for(const i in sent.pays){const p=S.payments.find(x=>String(x.id)===i),b=E.base.pays[i];
+  changes.payments.push(p?{id:i,date_key:p.date,amount:r2(p.amount),method:p.method||'Cash',note:p.note||'',deleted:false,base_version:b?b.v:null,edited_at:iso8(sent.pays[i])}
+                         :{id:i,deleted:true,base_version:b?b.v:null,edited_at:iso8(sent.pays[i])})}
+ if(sent.settings)changes.settings={data:S.settings,base_version:E.base.settings?E.base.settings.v:null,edited_at:iso8(sent.settings)};
+ const full=!E.cursor;
+ refreshStatus();
+ try{
+  const r=await sb.rpc('milkbook_sync',{changes,since:E.cursor});chk(r);const res=r.data;
+  if(!res||typeof res!=='object'||!res.household_id||!Array.isArray(res.days))throw new Error('Unexpected reply from the sync server');
+  if(!sbHH||sbHH.id!==hhAtStart)throw new Error('household changed');
+  if(res.household_id!==sbHH.id){E.busy=false;await sbCheckHousehold(true);return}
+  for(const k in sent.days)if(E.dirty.days[k]===sent.days[k])delete E.dirty.days[k];
+  for(const i in sent.pays)if(E.dirty.pays[i]===sent.pays[i])delete E.dirty.pays[i];
+  if(sent.settings&&E.dirty.settings===sent.settings)E.dirty.settings=0;
+  sbApply(res,full);
+  E.cursor=res.cursor||0;E.lastOk=Date.now();E.error='';E.retry=0;S.netErr=false;S.ready=true;
+  if(res.conflicts>0){E.conflicts+=res.conflicts;E.cursor=0;E.again=true;
+   toast(res.conflicts===1?'Another device changed the same entry. The most recent edit was kept.':`${res.conflicts} entries were also changed on another device. The most recent edits were kept.`)}
+  persistE();
+ }catch(e){
+  if(String(e&&e.message)!=='household changed'){
+   E.retry++;E.error=isNetErr(e)?'offline':((e&&e.message)||'Sync failed');
+   if(!S.ready){S.ready=true;S.netErr=!E.lastOk}
+   E.timer=setTimeout(sbFlush,Math.min(60000,2000*2**Math.min(E.retry,5)));
+  }
+ }
+ E.busy=false;refreshStatus();renderSafe();
+ if(E.again||pendingCount()&&!E.error&&Object.keys(E.dirty.days).some(k=>E.dirty.days[k]!==sent.days[k]))setTimeout(sbFlush,30);
+}
+/* Applies server records. Records changed here and still unsent are kept (they win or conflict on the next send). */
+function sbApply(res,full){
+ const days=res.days||[],pays=res.payments||[];
+ if(full){
+  const seenD=new Set(days.map(r=>r.key)),seenP=new Set(pays.map(r=>r.id));
+  for(const k in E.base.days)if(!seenD.has(k))delete E.base.days[k];
+  for(const i in E.base.pays)if(!seenP.has(i))delete E.base.pays[i];
+  if(!res.settings)E.base.settings=null;
+ }
+ for(const r of days){const cur=E.base.days[r.key];if(!full&&cur&&cur.v>r.version)continue;
+  E.base.days[r.key]={rec:r.deleted?null:normDay({s:r.status,q:r.qty,p:r.price,note:r.note,adj:r.special}),v:r.version};
+  if(!E.dirty.days[r.key])setLocalDay(r.key,E.base.days[r.key].rec)}
+ for(const r of pays){const cur=E.base.pays[r.id];if(!full&&cur&&cur.v>r.version)continue;
+  E.base.pays[r.id]={p:r.deleted?null:{id:r.id,date:r.date_key,amount:+r.amount,method:r.method||'Cash',note:r.note||''},v:r.version}}
+ if(res.settings){const cur=E.base.settings;if(full||!cur||cur.v<=res.settings.version){E.base.settings={data:res.settings.data,v:res.settings.version};
+  if(!E.dirty.settings)S.settings=clean({...DEF,...(res.settings.data||{})})}}
+ if(full){ // drop local records the server no longer has (unless changed here)
+  for(const mk of Object.keys(S.months))for(const d of Object.keys(S.months[mk])){const k=mk.slice(2)+'-'+pad(+d);if(!E.base.days[k]&&!E.dirty.days[k])setLocalDay(k,null)}
+ }
+ // Payments list = server copy, with this device's unsent changes on top.
+ const local={};for(const p of S.payments)local[String(p.id)]=p;
+ const out=[];
+ for(const i in E.base.pays){if(E.dirty.pays[i]){if(local[i])out.push(local[i])}else if(E.base.pays[i].p)out.push({...E.base.pays[i].p,t:(local[i]&&local[i].t)||0})}
+ for(const i in E.dirty.pays)if(!E.base.pays[i]&&local[i])out.push(local[i]);
+ S.payments=out;
+}
+function renderSafe(){
+ const typing=document.activeElement&&document.activeElement.closest&&document.activeElement.closest('#setf,#hhjoin');
+ if(!typing&&!layer.innerHTML)render();
+}
+function refreshStatus(){
+ if(S.mode!=='sb')return;
+ const n=pendingCount();
+ if(E.busy)setSync('saving','Syncing…');
+ else if(E.error==='offline')setSync('offline',n?`Offline · ${n} waiting`:'Offline');
+ else if(E.error)setSync('err','Sync failed');
+ else if(n)setSync('saving',`${n} change${n>1?'s':''} to sync`);
+ else if(E.lastOk)setSync('saved','Synced');
+ else setSync('loading');
+}
+function ago(ms){if(!ms)return 'never';const s=Math.round((Date.now()-ms)/1000);if(s<10)return 'just now';if(s<60)return s+' seconds ago';const m=Math.round(s/60);if(m<60)return m+' minute'+(m>1?'s':'')+' ago';const h=Math.round(m/60);if(h<24)return h+' hour'+(h>1?'s':'')+' ago';return new Date(ms).toLocaleString('en-IN',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})}
+function syncInfo(){
+ if(S.mode!=='sb'){modal('Saving','<p class="muted">'+(S.mode==='local'?'Records are saved in this browser only.':'Records are saved to your Claude account.')+'</p>','<button class="btn pri" data-act="close">OK</button>');return}
+ const n=pendingCount();
+ const state=E.busy?'Syncing now…':E.error==='offline'?'You’re offline. Changes are saved on this device and will sync automatically when you’re back online.':E.error?'Last sync failed: '+esc(E.error)+'. MilkBook will keep retrying.':n?'Changes are waiting to sync.':'Everything is synced.';
+ modal('Sync',`<dl class="kv" style="margin:0 0 14px"><dt>Status</dt><dd>${E.busy?'Syncing':E.error==='offline'?'Offline':E.error?'Sync failed':n?'Waiting':'Synced'}</dd>
+  <dt>Last synced</dt><dd>${ago(E.lastOk)}</dd><dt>Changes waiting</dt><dd class="num">${n}</dd>
+  <dt>Conflicts resolved</dt><dd class="num">${E.conflicts}</dd><dt>Account</dt><dd style="overflow-wrap:anywhere">${esc(sbUser&&sbUser.email||'')}</dd></dl>
+  <p class="small muted">${state} When two devices change the same entry, the most recent edit is kept.</p>`,
+  `<button class="btn" data-act="close">Close</button><button class="btn pri" data-act="syncnow">Sync now</button>`);
 }
 function vAuth(){const up=S.authMode==='up';return `<section class="view"><div class="card" style="max-width:460px;margin:5vh auto 0;padding:28px">
  <h1 style="font-size:28px">${up?'Create your account':'Sign in to MilkBook'}</h1>
@@ -885,8 +1002,10 @@ document.addEventListener('click',async e=>{
  else if(a==='hhnewcode'){if(await confirmBox('Make a new invite code?','The current code will stop working. People already in the household stay in.','New code',false)){try{const r=await sb.rpc('milkbook_new_code');chk(r);sbHH=r.data;render();toast('New invite code ready')}catch(e){toast(e.message||'Couldn’t change the code.')}}}
  else if(a==='hhleave'){if(await confirmBox('Leave this household?','You’ll stop seeing the shared records and start with an empty MilkBook of your own.','Leave',true)){try{const r=await sb.rpc('milkbook_leave');chk(r);await sbSwitch(r.data);toast('You left the household')}catch(e){toast(e.message||'Couldn’t leave.')}}}
  else if(a==='hhremove'){if(await confirmBox('Remove '+(el.dataset.email||'this member')+'?','They will no longer see or change your records.','Remove',true)){try{chk(await sb.rpc('milkbook_remove_member',{member:el.dataset.id}));await sbLoadMembers();render();toast('Member removed')}catch(e){toast(e.message||'Couldn’t remove them.')}}}
+ else if(a==='syncinfo')syncInfo();
+ else if(a==='syncnow'){closeModal();E.retry=0;E.cursor=0;sbFlush();toast('Syncing…')}
  else if(a==='authswitch'){S.authMode=S.authMode==='up'?'in':'up';render()}
- else if(a==='signout'){if(await confirmBox('Sign out?','Your records stay safe in your account. Sign in again to see them.','Sign out',false)){try{await sb.auth.signOut()}catch(e){}}}
+ else if(a==='signout'){const n=S.mode==='sb'?pendingCount():0;if(await confirmBox('Sign out?',n?`${n} change${n>1?'s':''} on this device haven’t synced yet and will be lost if you sign out now. Connect to the internet first to keep them.`:'Your records stay safe in your account. Sign in again to see them.',n?'Sign out anyway':'Sign out',!!n)){try{localStorage.removeItem(cacheKey());if(sbUser)localStorage.removeItem('milkbook-hh-'+sbUser.id)}catch(e){}E=freshEngine();try{await sb.auth.signOut()}catch(e){}}}
  else if(a==='reset'){if(await confirmBox('Erase all MilkBook data?','Every delivery, payment and setting will be permanently deleted. Download a backup first if you might need it.','Erase everything',true)){await replaceAll({settings:{...DEF,startDate:iso(now().y,now().m,1)},months:{},payments:[]});toast('All data erased')}}
 });
 document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches('.li.click')){e.preventDefault();e.target.click()}});
@@ -937,6 +1056,7 @@ document.addEventListener('submit',e=>{
 });
 
 route();initStore();
+if(STANDALONE&&'serviceWorker' in navigator&&location.protocol==='https:')window.addEventListener('load',()=>navigator.serviceWorker.register('/sw.js').catch(()=>{}));
 }
 </script>
 </body>

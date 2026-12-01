@@ -3,6 +3,7 @@ import SwiftData
 import Security
 import Observation
 import SwiftUI
+import Network
 
 /// Syncs MilkBook with the same Supabase tables the MilkBook website uses.
 enum SupabaseConfig {
@@ -47,32 +48,50 @@ struct HouseholdMember: Codable, Identifiable, Equatable {
     var id: String { user_id }
 }
 
-private struct DayRow: Codable {
-    var household_id: String?
-    var key: String
-    var status: String
-    var qty: Double
-    var price: Double
-    var note: String
-    var special: Bool
-    var updated_at: String?
+// Rows returned by milkbook_sync
+private struct RDay: Decodable {
+    let key: String
+    let status: String
+    let qty: Double
+    let price: Double
+    let note: String
+    let special: Bool
+    let deleted: Bool
+    let version: Int
 }
 
-private struct PayRow: Codable {
-    var household_id: String?
-    var id: String
-    var date_key: String
-    var amount: Double
-    var method: String
-    var note: String
+private struct RPay: Decodable {
+    let id: String
+    let date_key: String
+    let amount: Double
+    let method: String
+    let note: String
+    let deleted: Bool
+    let version: Int
 }
 
-private struct SettingsRow: Codable {
-    var household_id: String?
-    var data: WebSettings
-    var updated_at: String?
+private struct RSettings: Decodable {
+    let data: WebSettings
+    let version: Int
 }
 
+private struct SyncResponse: Decodable {
+    let household_id: String
+    let days: [RDay]
+    let payments: [RPay]
+    let settings: RSettings?
+    let cursor: Int64
+    let conflicts: Int
+}
+
+/// Keeps this device in step with the household's records on the server.
+///
+/// How it stays correct:
+/// - Every local change is queued with the time it was made (`pending…`), and survives app restarts and being offline.
+/// - Each change is sent with the server version it was based on (`base…`). If another device changed the same
+///   record in between, the server keeps whichever edit was made most recently and logs the other one.
+/// - Deletions are sent as tombstones, so other devices delete too and nothing comes back by accident.
+/// - Pulls are incremental (`cursor`); a full pull on launch heals anything missed.
 @MainActor
 @Observable
 final class SyncService {
@@ -86,27 +105,94 @@ final class SyncService {
     var state: State = .signedOut
     var household: HouseholdInfo?
     var members: [HouseholdMember] = []
+    /// Shown as a toast by the app when the server resolved a conflict.
+    var notice: String?
+    var noticeSeq = 0
+    var conflictsResolved = 0
+    var lastSynced: Date?
     var isSignedIn: Bool { session != nil }
+    var pendingCount: Int { pendingDays.count + pendingPayments.count + (pendingSettings > 0 ? 1 : 0) }
 
-    private var pendingDays: Set<String> = []
-    private var pendingPayments: Set<String> = []
-    private var pendingSettings = false
+    private var pendingDays: [String: Double] = [:]      // date key -> edit time
+    private var pendingPayments: [String: Double] = [:]  // payment id -> edit time
+    private var pendingSettings: Double = 0
+    private var baseDays: [String: Int] = [:]            // server version this device last saw
+    private var basePays: [String: Int] = [:]
+    private var baseSettings: Int?
+    private var cursor: Int64 = 0
     private var needsInitialMerge = false
     private var running = false
     private var runAgain = false
+    private var retryCount = 0
     private var flushTask: Task<Void, Never>?
+    private var retryTask: Task<Void, Never>?
     private let defaults = UserDefaults.standard
+    private let realtime = RealtimeClient()
+    private let monitor = NWPathMonitor()
+    private(set) var isOnline = true
 
     init() {
         session = Keychain.load()
-        pendingDays = Set(defaults.stringArray(forKey: "sync.pendingDays") ?? [])
-        pendingPayments = Set(defaults.stringArray(forKey: "sync.pendingPayments") ?? [])
-        pendingSettings = defaults.bool(forKey: "sync.pendingSettings")
+        pendingDays = (defaults.dictionary(forKey: "sync.v2.pendingDays") as? [String: Double]) ?? [:]
+        pendingPayments = (defaults.dictionary(forKey: "sync.v2.pendingPayments") as? [String: Double]) ?? [:]
+        pendingSettings = defaults.double(forKey: "sync.v2.pendingSettings")
+        baseDays = (defaults.dictionary(forKey: "sync.v2.baseDays") as? [String: Int]) ?? [:]
+        basePays = (defaults.dictionary(forKey: "sync.v2.basePays") as? [String: Int]) ?? [:]
+        baseSettings = defaults.object(forKey: "sync.v2.baseSettings") as? Int
         needsInitialMerge = defaults.bool(forKey: "sync.needsInitialMerge")
+        // Changes queued by the previous version of the app.
+        let now = Date().timeIntervalSince1970
+        for k in defaults.stringArray(forKey: "sync.pendingDays") ?? [] where pendingDays[k] == nil { pendingDays[k] = now }
+        for k in defaults.stringArray(forKey: "sync.pendingPayments") ?? [] where pendingPayments[k] == nil { pendingPayments[k] = now }
+        if defaults.bool(forKey: "sync.pendingSettings") && pendingSettings == 0 { pendingSettings = now }
+        defaults.removeObject(forKey: "sync.pendingDays")
+        defaults.removeObject(forKey: "sync.pendingPayments")
+        defaults.removeObject(forKey: "sync.pendingSettings")
         if let raw = defaults.data(forKey: "sync.household") {
             household = try? JSONDecoder().decode(HouseholdInfo.self, from: raw)
         }
+        if let t = defaults.object(forKey: "sync.lastSynced") as? Date { lastSynced = t }
         state = session == nil ? .signedOut : .idle
+        persist()
+
+        realtime.onChange = { [weak self] in
+            Task { @MainActor in self?.scheduleFlush(delay: 300, pull: true) }
+        }
+        monitor.pathUpdateHandler = { [weak self] path in
+            let online = path.status == .satisfied
+            Task { @MainActor in
+                guard let self else { return }
+                let cameBack = online && !self.isOnline
+                self.isOnline = online
+                if cameBack {
+                    self.retryCount = 0
+                    await self.sync()
+                } else if !online, self.isSignedIn {
+                    self.state = .offline
+                }
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "milkbook.network"))
+    }
+
+    var statusText: String {
+        switch state {
+        case .signedOut: return "Not signed in"
+        case .idle: return pendingCount > 0 ? "\(pendingCount) change\(pendingCount == 1 ? "" : "s") waiting" : "Waiting to sync"
+        case .syncing: return "Syncing…"
+        case .synced: return pendingCount > 0 ? "\(pendingCount) change\(pendingCount == 1 ? "" : "s") waiting" : "Synced"
+        case .offline: return pendingCount > 0 ? "Offline · \(pendingCount) waiting" : "Offline"
+        case .failed: return "Sync failed"
+        }
+    }
+
+    var detailText: String {
+        switch state {
+        case .offline: return "You’re offline. Changes are saved on this device and sync automatically when you’re back online."
+        case .failed(let m): return "Last sync failed: \(m). MilkBook keeps retrying."
+        case .syncing: return "Sending and receiving changes…"
+        default: return pendingCount > 0 ? "Changes are waiting to sync." : "Everything is up to date."
+        }
     }
 
     private func saveHousehold() {
@@ -117,97 +203,255 @@ final class SyncService {
         }
     }
 
-    var statusText: String {
-        switch state {
-        case .signedOut: return "Not signed in"
-        case .idle: return "Waiting to sync"
-        case .syncing: return "Syncing…"
-        case .synced(let d): return "Synced \(d.formatted(date: .omitted, time: .shortened))"
-        case .offline: return "Offline — will sync when you’re back online"
-        case .failed(let m): return m
-        }
-    }
-
-    private func persistPending() {
-        defaults.set(Array(pendingDays), forKey: "sync.pendingDays")
-        defaults.set(Array(pendingPayments), forKey: "sync.pendingPayments")
-        defaults.set(pendingSettings, forKey: "sync.pendingSettings")
+    private func persist() {
+        defaults.set(pendingDays, forKey: "sync.v2.pendingDays")
+        defaults.set(pendingPayments, forKey: "sync.v2.pendingPayments")
+        defaults.set(pendingSettings, forKey: "sync.v2.pendingSettings")
+        defaults.set(baseDays, forKey: "sync.v2.baseDays")
+        defaults.set(basePays, forKey: "sync.v2.basePays")
+        if let b = baseSettings { defaults.set(b, forKey: "sync.v2.baseSettings") } else { defaults.removeObject(forKey: "sync.v2.baseSettings") }
         defaults.set(needsInitialMerge, forKey: "sync.needsInitialMerge")
+        defaults.set(lastSynced, forKey: "sync.lastSynced")
     }
 
     // MARK: - Change hooks (called after every local edit)
 
     func dayChanged(_ key: String) {
         guard isSignedIn else { return }
-        pendingDays.insert(key)
-        persistPending()
+        pendingDays[key] = Date().timeIntervalSince1970
+        persist()
         scheduleFlush()
     }
 
     func paymentChanged(_ id: String) {
         guard isSignedIn else { return }
-        pendingPayments.insert(id)
-        persistPending()
+        pendingPayments[id] = Date().timeIntervalSince1970
+        persist()
         scheduleFlush()
     }
 
     func settingsChanged() {
         guard isSignedIn else { return }
-        pendingSettings = true
-        persistPending()
+        pendingSettings = Date().timeIntervalSince1970
+        persist()
         scheduleFlush()
     }
 
-    private func scheduleFlush() {
+    private func scheduleFlush(delay: Int = 600, pull: Bool = false) {
         flushTask?.cancel()
         flushTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(700))
+            try? await Task.sleep(for: .milliseconds(delay))
             guard !Task.isCancelled, let self else { return }
-            await self.sync(pullAfter: false)
+            await self.sync()
         }
     }
 
     // MARK: - Sync
 
-    func sync(pullAfter: Bool = true) async {
+    /// Sends queued changes and receives everything that changed elsewhere, in one request.
+    func sync(full: Bool = false) async {
         guard isSignedIn else { return }
         if running { runAgain = true; return }
         running = true
+        retryTask?.cancel()
         state = .syncing
         let ctx = DataStore.container.mainContext
+        if full { cursor = 0 }
         do {
             try await ensureHousehold(ctx)
-            if needsInitialMerge { try await initialMerge(ctx) }
-            try await push(ctx)
-            if pullAfter { try await pull(ctx) }
+            if needsInitialMerge { initialMerge(ctx) }
+            try await exchange(ctx)
+            retryCount = 0
+            lastSynced = Date()
+            persist()
             state = .synced(Date())
+            if let hh = household?.id, let token = session?.accessToken { realtime.connect(token: token, household: hh) }
         } catch SyncError.signedOut {
-            signOutLocally()
+            signOutLocally(clearData: false)
         } catch is URLError {
             state = .offline
+            scheduleRetry()
         } catch {
             state = .failed(error.localizedDescription)
+            scheduleRetry()
         }
         running = false
         if runAgain {
             runAgain = false
-            await sync(pullAfter: pullAfter)
+            await sync()
         }
     }
 
-    private func initialMerge(_ ctx: ModelContext) async throws {
-        let remote = try await fetchAll()
-        let serverDays = Set(remote.days.map(\.key))
-        let serverPays = Set(remote.payments.map(\.id))
-        for e in (try? ctx.fetch(FetchDescriptor<DayEntry>())) ?? [] where !serverDays.contains(e.key) {
-            pendingDays.insert(e.key)
+    private func scheduleRetry() {
+        retryCount += 1
+        let wait = min(60.0, 2.0 * pow(2.0, Double(min(retryCount, 5))))
+        retryTask?.cancel()
+        retryTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled else { return }
+            await self?.sync()
         }
-        for p in (try? ctx.fetch(FetchDescriptor<Payment>())) ?? [] where !serverPays.contains(p.uid) {
-            pendingPayments.insert(p.uid)
+    }
+
+    /// First sign-in on this device: offer everything already on the phone to the account.
+    /// Records the server already has a newer edit for keep the server's version.
+    private func initialMerge(_ ctx: ModelContext) {
+        for e in (try? ctx.fetch(FetchDescriptor<DayEntry>())) ?? [] where pendingDays[e.key] == nil {
+            pendingDays[e.key] = e.updatedAt.timeIntervalSince1970
         }
-        if remote.settings == nil { pendingSettings = true }
+        for p in (try? ctx.fetch(FetchDescriptor<Payment>())) ?? [] where pendingPayments[p.uid] == nil {
+            pendingPayments[p.uid] = p.createdAt.timeIntervalSince1970
+        }
+        if pendingSettings == 0 { pendingSettings = 1 } // oldest possible edit: an existing household's settings win
         needsInitialMerge = false
-        persistPending()
+        persist()
+    }
+
+    private func exchange(_ ctx: ModelContext) async throws {
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let stamp: (Double) -> String = { iso.string(from: Date(timeIntervalSince1970: $0)) }
+        let sentDays = pendingDays, sentPays = pendingPayments, sentSettings = pendingSettings
+        let wasFull = cursor == 0
+
+        var days: [[String: Any]] = []
+        for (key, t) in sentDays {
+            var c: [String: Any] = ["key": key, "edited_at": stamp(t), "base_version": baseDays[key] as Any? ?? NSNull()]
+            if let e = Actions.fetch(key, ctx) {
+                c["status"] = e.status; c["qty"] = e.qty; c["price"] = e.price
+                c["note"] = e.note; c["special"] = e.special; c["deleted"] = false
+            } else {
+                c["deleted"] = true
+            }
+            days.append(c)
+        }
+        var pays: [[String: Any]] = []
+        for (id, t) in sentPays {
+            var c: [String: Any] = ["id": id, "edited_at": stamp(t), "base_version": basePays[id] as Any? ?? NSNull()]
+            if let p = fetchPayment(id, ctx) {
+                c["date_key"] = p.dateKey; c["amount"] = p.amount; c["method"] = p.method; c["note"] = p.note; c["deleted"] = false
+            } else {
+                c["deleted"] = true
+            }
+            pays.append(c)
+        }
+        var changes: [String: Any] = ["days": days, "payments": pays]
+        if sentSettings > 0 {
+            let web = try JSONSerialization.jsonObject(with: JSONEncoder().encode(Self.toWeb(SettingsStore.shared.data)))
+            changes["settings"] = ["data": web, "edited_at": stamp(sentSettings), "base_version": baseSettings as Any? ?? NSNull()]
+        }
+        let body = try JSONSerialization.data(withJSONObject: ["changes": changes, "since": cursor])
+        let data = try await rest("POST", "rpc/milkbook_sync", body: body)
+        let res = try JSONDecoder().decode(SyncResponse.self, from: data)
+        guard res.household_id == household?.id else {
+            runAgain = true   // household changed elsewhere; the next pass notices and switches over
+            return
+        }
+
+        // Confirmed: forget changes that weren't edited again while this request was in flight.
+        for (k, t) in sentDays where pendingDays[k] == t { pendingDays[k] = nil }
+        for (k, t) in sentPays where pendingPayments[k] == t { pendingPayments[k] = nil }
+        if sentSettings > 0 && pendingSettings == sentSettings { pendingSettings = 0 }
+
+        apply(res, full: wasFull, ctx)
+        cursor = res.cursor
+        if res.conflicts > 0 {
+            conflictsResolved += res.conflicts
+            notice = res.conflicts == 1
+                ? "Another device changed the same entry. The most recent edit was kept."
+                : "\(res.conflicts) entries were also changed on another device. The most recent edits were kept."
+            noticeSeq += 1
+            cursor = 0          // fetch the winning values
+            runAgain = true
+        }
+        persist()
+    }
+
+    private func apply(_ res: SyncResponse, full: Bool, _ ctx: ModelContext) {
+        var changed = false
+        let localDays = (try? ctx.fetch(FetchDescriptor<DayEntry>())) ?? []
+        var byKey: [String: DayEntry] = [:]
+        for e in localDays { byKey[e.key] = e }
+
+        if full {
+            let seen = Set(res.days.map(\.key))
+            for k in baseDays.keys where !seen.contains(k) { baseDays[k] = nil }
+        }
+        for r in res.days {
+            if !full, let v = baseDays[r.key], v > r.version { continue }
+            baseDays[r.key] = r.version
+            guard pendingDays[r.key] == nil else { continue }   // this device's newer change goes out next
+            if r.deleted {
+                if let e = byKey[r.key] { ctx.delete(e); byKey[r.key] = nil; changed = true }
+            } else if let e = byKey[r.key] {
+                if e.status != r.status || e.qty != r.qty || e.price != r.price || e.note != r.note || e.special != r.special {
+                    e.status = r.status; e.qty = r.qty; e.price = r.price; e.note = r.note; e.special = r.special
+                    changed = true
+                }
+            } else {
+                let e = DayEntry(key: r.key, status: r.status, qty: r.qty, price: r.price, note: r.note, special: r.special)
+                ctx.insert(e); byKey[r.key] = e; changed = true
+            }
+        }
+        if full {
+            for (k, e) in byKey where baseDays[k] == nil && pendingDays[k] == nil { ctx.delete(e); changed = true }
+        }
+
+        let localPays = (try? ctx.fetch(FetchDescriptor<Payment>())) ?? []
+        var byId: [String: Payment] = [:]
+        for p in localPays { byId[p.uid] = p }
+        if full {
+            let seen = Set(res.payments.map(\.id))
+            for k in basePays.keys where !seen.contains(k) { basePays[k] = nil }
+        }
+        for r in res.payments {
+            if !full, let v = basePays[r.id], v > r.version { continue }
+            basePays[r.id] = r.version
+            guard pendingPayments[r.id] == nil else { continue }
+            if r.deleted {
+                if let p = byId[r.id] { ctx.delete(p); byId[r.id] = nil; changed = true }
+            } else if let p = byId[r.id] {
+                if p.dateKey != r.date_key || p.amount != r.amount || p.method != r.method || p.note != r.note {
+                    p.dateKey = r.date_key; p.amount = r.amount; p.method = r.method; p.note = r.note
+                    changed = true
+                }
+            } else {
+                let p = Payment(uid: r.id, dateKey: r.date_key, amount: r.amount, method: r.method, note: r.note)
+                ctx.insert(p); byId[r.id] = p; changed = true
+            }
+        }
+        if full {
+            for (k, p) in byId where basePays[k] == nil && pendingPayments[k] == nil { ctx.delete(p); changed = true }
+        }
+        if changed { try? ctx.save() }
+
+        if let s = res.settings {
+            if full || (baseSettings ?? 0) <= s.version {
+                baseSettings = s.version
+                if pendingSettings == 0 { applySettings(s.data) }
+            }
+        } else if full {
+            baseSettings = nil
+        }
+    }
+
+    private func applySettings(_ w: WebSettings) {
+        let store = SettingsStore.shared
+        var d = store.data
+        d.name = w.name ?? d.name
+        d.phone = w.phone ?? d.phone
+        d.price = w.price ?? d.price
+        d.qty = w.qty ?? d.qty
+        if let s = w.schedule, !s.isEmpty { d.schedule = s }
+        d.autoDeliver = w.autoDeliver ?? d.autoDeliver
+        if let sd = w.startDate, YMD(key: sd) != nil { d.startKey = sd }
+        d.dueDay = w.dueDay ?? d.dueDay
+        if d != store.data {
+            let autoChanged = d.autoDeliver != store.data.autoDeliver
+            store.data = d
+            store.save(sync: false)
+            if autoChanged { Reminders.apply(d) }
+        }
     }
 
     // MARK: - Household
@@ -216,25 +460,29 @@ final class SyncService {
     private func ensureHousehold(_ ctx: ModelContext) async throws {
         let info = try JSONDecoder().decode(HouseholdInfo.self, from: try await rpc("milkbook_my_household"))
         if let current = household, current.id != info.id {
-            wipeLocal(ctx)
+            resetLocal(ctx)
         }
         if household != info {
             household = info
             saveHousehold()
         }
-        await refreshMembers()
+        if members.isEmpty || members.count != (info.member_count ?? members.count) { await refreshMembers() }
     }
 
-    /// Replaces this phone's records with the household's (used after joining, leaving or being removed).
-    private func wipeLocal(_ ctx: ModelContext) {
+    /// Clears this device's copy of the records and sync bookkeeping (after switching household or signing out).
+    private func resetLocal(_ ctx: ModelContext) {
         for e in (try? ctx.fetch(FetchDescriptor<DayEntry>())) ?? [] { ctx.delete(e) }
         for p in (try? ctx.fetch(FetchDescriptor<Payment>())) ?? [] { ctx.delete(p) }
         try? ctx.save()
-        pendingDays = []
-        pendingPayments = []
-        pendingSettings = false
+        pendingDays = [:]
+        pendingPayments = [:]
+        pendingSettings = 0
+        baseDays = [:]
+        basePays = [:]
+        baseSettings = nil
+        cursor = 0
         needsInitialMerge = false
-        persistPending()
+        persist()
     }
 
     func refreshMembers() async {
@@ -266,132 +514,16 @@ final class SyncService {
     }
 
     private func switchTo(_ info: HouseholdInfo) async {
-        wipeLocal(DataStore.container.mainContext)
+        realtime.disconnect()
+        resetLocal(DataStore.container.mainContext)
         household = info
         saveHousehold()
         await refreshMembers()
-        await sync()
+        await sync(full: true)
     }
 
     private func rpc(_ name: String, _ args: [String: String] = [:]) async throws -> Data {
         try await rest("POST", "rpc/\(name)", body: try JSONSerialization.data(withJSONObject: args))
-    }
-
-    private func push(_ ctx: ModelContext) async throws {
-        guard let hh = household?.id else { throw SyncError.message("Couldn’t find your household.") }
-        let enc = JSONEncoder()
-        let stamp = ISO8601DateFormatter().string(from: Date())
-        for key in pendingDays {
-            if let e = Actions.fetch(key, ctx) {
-                let row = DayRow(household_id: hh, key: key, status: e.status, qty: e.qty, price: e.price,
-                                 note: e.note, special: e.special, updated_at: stamp)
-                try await rest("POST", "milkbook_days", body: try enc.encode([row]),
-                               prefer: "resolution=merge-duplicates,return=minimal")
-            } else {
-                try await rest("DELETE", "milkbook_days", query: "household_id=eq.\(hh)&key=eq.\(key)")
-            }
-            pendingDays.remove(key)
-            persistPending()
-        }
-        for id in pendingPayments {
-            if let p = fetchPayment(id, ctx) {
-                let row = PayRow(household_id: hh, id: p.uid, date_key: p.dateKey, amount: p.amount, method: p.method, note: p.note)
-                try await rest("POST", "milkbook_payments", body: try enc.encode([row]),
-                               prefer: "resolution=merge-duplicates,return=minimal")
-            } else {
-                let q = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? id
-                try await rest("DELETE", "milkbook_payments", query: "household_id=eq.\(hh)&id=eq.\(q)")
-            }
-            pendingPayments.remove(id)
-            persistPending()
-        }
-        if pendingSettings {
-            let row = SettingsRow(household_id: hh, data: Self.toWeb(SettingsStore.shared.data), updated_at: stamp)
-            try await rest("POST", "milkbook_settings", body: try enc.encode([row]),
-                           prefer: "resolution=merge-duplicates,return=minimal")
-            pendingSettings = false
-            persistPending()
-        }
-    }
-
-    private func pull(_ ctx: ModelContext) async throws {
-        let remote = try await fetchAll()
-        var changed = false
-
-        let localDays = (try? ctx.fetch(FetchDescriptor<DayEntry>())) ?? []
-        var byKey: [String: DayEntry] = [:]
-        for e in localDays { byKey[e.key] = e }
-        let remoteKeys = Set(remote.days.map(\.key))
-        for r in remote.days where !pendingDays.contains(r.key) {
-            if let e = byKey[r.key] {
-                if e.status != r.status || e.qty != r.qty || e.price != r.price || e.note != r.note || e.special != r.special {
-                    e.status = r.status; e.qty = r.qty; e.price = r.price; e.note = r.note; e.special = r.special
-                    e.updatedAt = Date()
-                    changed = true
-                }
-            } else {
-                ctx.insert(DayEntry(key: r.key, status: r.status, qty: r.qty, price: r.price, note: r.note, special: r.special))
-                changed = true
-            }
-        }
-        for e in localDays where !remoteKeys.contains(e.key) && !pendingDays.contains(e.key) {
-            ctx.delete(e)
-            changed = true
-        }
-
-        let localPays = (try? ctx.fetch(FetchDescriptor<Payment>())) ?? []
-        var byId: [String: Payment] = [:]
-        for p in localPays { byId[p.uid] = p }
-        let remoteIds = Set(remote.payments.map(\.id))
-        for r in remote.payments where !pendingPayments.contains(r.id) {
-            if let p = byId[r.id] {
-                if p.dateKey != r.date_key || p.amount != r.amount || p.method != r.method || p.note != r.note {
-                    p.dateKey = r.date_key; p.amount = r.amount; p.method = r.method; p.note = r.note
-                    changed = true
-                }
-            } else {
-                ctx.insert(Payment(uid: r.id, dateKey: r.date_key, amount: r.amount, method: r.method, note: r.note))
-                changed = true
-            }
-        }
-        for p in localPays where !remoteIds.contains(p.uid) && !pendingPayments.contains(p.uid) {
-            ctx.delete(p)
-            changed = true
-        }
-        if changed { try? ctx.save() }
-
-        if !pendingSettings, let w = remote.settings?.data {
-            let store = SettingsStore.shared
-            var d = store.data
-            d.name = w.name ?? d.name
-            d.phone = w.phone ?? d.phone
-            d.price = w.price ?? d.price
-            d.qty = w.qty ?? d.qty
-            if let s = w.schedule, !s.isEmpty { d.schedule = s }
-            d.autoDeliver = w.autoDeliver ?? d.autoDeliver
-            if let sd = w.startDate, YMD(key: sd) != nil { d.startKey = sd }
-            d.dueDay = w.dueDay ?? d.dueDay
-            if d != store.data {
-                let autoChanged = d.autoDeliver != store.data.autoDeliver
-                store.data = d
-                store.save(sync: false)
-                if autoChanged { Reminders.apply(d) }
-            }
-        }
-    }
-
-    private struct Remote {
-        var days: [DayRow]
-        var payments: [PayRow]
-        var settings: SettingsRow?
-    }
-
-    private func fetchAll() async throws -> Remote {
-        let dec = JSONDecoder()
-        let days = try dec.decode([DayRow].self, from: try await rest("GET", "milkbook_days", query: "select=key,status,qty,price,note,special"))
-        let pays = try dec.decode([PayRow].self, from: try await rest("GET", "milkbook_payments", query: "select=id,date_key,amount,method,note"))
-        let sets = try dec.decode([SettingsRow].self, from: try await rest("GET", "milkbook_settings", query: "select=data"))
-        return Remote(days: days, payments: pays, settings: sets.first)
     }
 
     private func fetchPayment(_ id: String, _ ctx: ModelContext) -> Payment? {
@@ -404,6 +536,17 @@ final class SyncService {
     static func toWeb(_ s: SettingsData) -> WebSettings {
         WebSettings(name: s.name, phone: s.phone, price: s.price, qty: s.qty, schedule: s.schedule,
                     autoDeliver: s.autoDeliver, startDate: s.startKey, dueDay: s.dueDay, v: 2)
+    }
+
+    // MARK: - App lifecycle
+
+    func appBecameActive() {
+        guard isSignedIn else { return }
+        Task { await sync(full: true) }
+    }
+
+    func appWentToBackground() {
+        realtime.disconnect()
     }
 
     // MARK: - Networking
@@ -521,12 +664,15 @@ final class SyncService {
     private func start(_ s: AuthSession) {
         session = s
         Keychain.save(s)
+        cursor = 0
         needsInitialMerge = true
-        persistPending()
+        persist()
         state = .idle
-        Task { await sync() }
+        Task { await sync(full: true) }
     }
 
+    /// Signs out. This device's copy of the records is cleared (they stay safe in the account),
+    /// so the next person to sign in on it never sees them.
     func signOut() {
         if let token = session?.accessToken, let url = URL(string: "\(SupabaseConfig.url)/auth/v1/logout") {
             var req = URLRequest(url: url)
@@ -535,21 +681,133 @@ final class SyncService {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             URLSession.shared.dataTask(with: req).resume()
         }
-        signOutLocally()
+        signOutLocally(clearData: true)
     }
 
-    private func signOutLocally() {
+    private func signOutLocally(clearData: Bool) {
+        realtime.disconnect()
+        if clearData { resetLocal(DataStore.container.mainContext) }
         session = nil
         household = nil
         members = []
         saveHousehold()
         Keychain.delete()
-        pendingDays = []
-        pendingPayments = []
-        pendingSettings = false
-        needsInitialMerge = false
-        persistPending()
+        if !clearData {
+            // Session expired: keep queued changes so nothing is lost; they go out after signing in again.
+            needsInitialMerge = true
+        }
+        persist()
         state = .signedOut
+    }
+}
+
+// MARK: - Live updates (Supabase Realtime over a WebSocket)
+
+/// Listens for changes to the household's records and pokes the sync engine, so edits made on the
+/// website or another phone appear within a second. Polling and foreground syncs remain as a fallback.
+@MainActor
+final class RealtimeClient {
+    var onChange: (() -> Void)?
+    private var task: URLSessionWebSocketTask?
+    private var heartbeat: Task<Void, Never>?
+    private var reconnect: Task<Void, Never>?
+    private var household: String?
+    private var token: String?
+    private var ref = 0
+    private var attempts = 0
+
+    func connect(token: String, household: String) {
+        if self.household == household, task != nil {
+            if self.token != token { self.token = token; sendToken() }
+            return
+        }
+        disconnect()
+        self.household = household
+        self.token = token
+        let base = SupabaseConfig.url.replacingOccurrences(of: "https://", with: "wss://")
+        guard let url = URL(string: "\(base)/realtime/v1/websocket?apikey=\(SupabaseConfig.anonKey)&vsn=1.0.0") else { return }
+        let t = URLSession.shared.webSocketTask(with: url)
+        task = t
+        t.resume()
+        let filter = "household_id=eq.\(household)"
+        let tables = ["milkbook_days", "milkbook_payments", "milkbook_settings"]
+        let payload: [String: Any] = [
+            "config": [
+                "broadcast": ["self": false],
+                "presence": ["key": ""],
+                "postgres_changes": tables.map { ["event": "*", "schema": "public", "table": $0, "filter": filter] }
+            ],
+            "access_token": token
+        ]
+        send(["topic": topic, "event": "phx_join", "payload": payload, "ref": nextRef(), "join_ref": "1"])
+        listen(t)
+        heartbeat = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(25))
+                guard let self, !Task.isCancelled else { return }
+                self.send(["topic": "phoenix", "event": "heartbeat", "payload": [String: Any](), "ref": self.nextRef()])
+            }
+        }
+    }
+
+    func disconnect() {
+        heartbeat?.cancel(); heartbeat = nil
+        reconnect?.cancel(); reconnect = nil
+        task?.cancel(with: .goingAway, reason: nil)
+        task = nil
+        household = nil
+    }
+
+    private var topic: String { "realtime:milkbook-\(household ?? "")" }
+
+    private func nextRef() -> String { ref += 1; return String(ref) }
+
+    private func sendToken() {
+        guard let token else { return }
+        send(["topic": topic, "event": "access_token", "payload": ["access_token": token], "ref": nextRef()])
+    }
+
+    private func send(_ obj: [String: Any]) {
+        guard let task, let data = try? JSONSerialization.data(withJSONObject: obj),
+              let text = String(data: data, encoding: .utf8) else { return }
+        task.send(.string(text)) { _ in }
+    }
+
+    private func listen(_ t: URLSessionWebSocketTask) {
+        Task { @MainActor [weak self] in
+            while true {
+                do {
+                    let msg = try await t.receive()
+                    guard let self, self.task === t else { return }
+                    self.attempts = 0
+                    var text: String?
+                    switch msg {
+                    case .string(let s): text = s
+                    case .data(let d): text = String(data: d, encoding: .utf8)
+                    @unknown default: break
+                    }
+                    if let text, let data = text.data(using: .utf8),
+                       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                       obj["event"] as? String == "postgres_changes" {
+                        self.onChange?()
+                    }
+                } catch {
+                    guard let self, self.task === t, let hh = self.household, let token = self.token else { return }
+                    // Connection dropped: try again with backoff.
+                    self.task = nil
+                    self.heartbeat?.cancel()
+                    self.household = nil
+                    self.attempts += 1
+                    let wait = min(30.0, pow(2.0, Double(min(self.attempts, 5))))
+                    self.reconnect = Task { @MainActor [weak self] in
+                        try? await Task.sleep(for: .seconds(wait))
+                        guard !Task.isCancelled else { return }
+                        self?.connect(token: token, household: hh)
+                    }
+                    return
+                }
+            }
+        }
     }
 }
 

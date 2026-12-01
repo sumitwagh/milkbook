@@ -27,6 +27,8 @@ enum AppTab: Hashable { case home, calendar, payments, reports, settings }
 struct RootView: View {
     @State private var tab: AppTab = .home
     @Environment(\.scenePhase) private var phase
+    @Environment(SyncService.self) private var sync
+    @Environment(Toaster.self) private var toaster
 
     var body: some View {
         TabView(selection: $tab) {
@@ -50,15 +52,19 @@ struct RootView: View {
             ToastView().padding(.bottom, 64)
         }
         .task {
-            // Keep in step with the website while the app is open.
+            // Live updates arrive instantly over a realtime connection; this is a slow safety net.
             while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(120))
                 await SyncService.shared.sync()
-                try? await Task.sleep(for: .seconds(30))
             }
         }
         .onChange(of: tab) { hideKeyboard() }
         .onChange(of: phase) {
-            if phase == .active { Task { await SyncService.shared.sync() } }
+            if phase == .active { SyncService.shared.appBecameActive() }
+            if phase == .background { SyncService.shared.appWentToBackground() }
+        }
+        .onChange(of: sync.noticeSeq) {
+            if let n = sync.notice { toaster.show(n) }
         }
     }
 }

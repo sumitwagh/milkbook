@@ -68,7 +68,7 @@ struct PaymentsView: View {
                 }
             }
             .listSectionSpacing(.compact)
-            .refreshable { await SyncService.shared.sync() }
+            .refreshable { await SyncService.shared.sync(full: true) }
             .navigationTitle("Payments")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

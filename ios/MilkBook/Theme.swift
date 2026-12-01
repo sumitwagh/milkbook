@@ -23,6 +23,11 @@ extension View {
 
     /// Adds a "Done" button above the keyboard. Use once per navigation stack that has text fields.
     func keyboardDoneButton() -> some View { modifier(KeyboardDone()) }
+
+    /// Keeps content at a comfortable reading width on iPad and Mac, centred.
+    func readableWidth(_ max: CGFloat = 720) -> some View {
+        frame(maxWidth: max).frame(maxWidth: .infinity)
+    }
 }
 
 /// Dismisses the keyboard from anywhere.
@@ -190,5 +195,92 @@ struct EmptyState: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 16)
+    }
+}
+
+// MARK: - Sync status
+
+struct SyncBadge: View {
+    @Environment(SyncService.self) private var sync
+    @State private var showDetails = false
+
+    var body: some View {
+        if sync.isSignedIn {
+            Button { showDetails = true } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: icon)
+                        .symbolEffect(.pulse, isActive: sync.state == .syncing)
+                    Text(label).lineLimit(1)
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(color)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(color.opacity(0.12), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Sync status: \(sync.statusText)")
+            .sheet(isPresented: $showDetails) { SyncDetailsSheet() }
+        }
+    }
+
+    private var label: String {
+        switch sync.state {
+        case .syncing: return "Syncing"
+        case .offline: return sync.pendingCount > 0 ? "Offline · \(sync.pendingCount)" : "Offline"
+        case .failed: return "Sync failed"
+        default: return sync.pendingCount > 0 ? "\(sync.pendingCount) waiting" : "Synced"
+        }
+    }
+
+    private var icon: String {
+        switch sync.state {
+        case .syncing: return "arrow.triangle.2.circlepath"
+        case .offline: return "icloud.slash"
+        case .failed: return "exclamationmark.icloud"
+        default: return sync.pendingCount > 0 ? "icloud.and.arrow.up" : "checkmark.icloud"
+        }
+    }
+
+    private var color: Color {
+        switch sync.state {
+        case .offline: return .pendAmber
+        case .failed: return .missRed
+        case .syncing: return .specialBlue
+        default: return sync.pendingCount > 0 ? .pendAmber : .okGreen
+        }
+    }
+}
+
+struct SyncDetailsSheet: View {
+    @Environment(SyncService.self) private var sync
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    LabeledContent("Status", value: sync.statusText)
+                    LabeledContent("Last synced", value: sync.lastSynced.map { $0.formatted(.relative(presentation: .named)) } ?? "Never")
+                    LabeledContent("Changes waiting", value: "\(sync.pendingCount)")
+                    LabeledContent("Conflicts resolved", value: "\(sync.conflictsResolved)")
+                    if let email = sync.session?.email { LabeledContent("Account", value: email) }
+                } footer: {
+                    Text(sync.detailText + " When two devices change the same entry, the most recent edit is kept.")
+                }
+                Section {
+                    Button {
+                        Task { await sync.sync(full: true) }
+                    } label: {
+                        Label("Sync now", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    .disabled(sync.state == .syncing)
+                }
+            }
+            .navigationTitle("Sync")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
     }
 }

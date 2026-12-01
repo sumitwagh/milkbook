@@ -37,3 +37,9 @@ alter publication supabase_realtime add table public.milkbook_days, public.milkb
 -- Tables milkbook_households and milkbook_members, household_id on every data table, policies scoped to
 -- public.milkbook_hh(), and RPCs: milkbook_my_household, milkbook_member_list, milkbook_join(code),
 -- milkbook_leave, milkbook_remove_member(member), milkbook_new_code. See the migration in Supabase for full SQL.
+
+-- Versioned sync (migrations "milkbook_versioned_sync" + "milkbook_sync_idempotent_retries"):
+-- every record has version, edited_at (when the change was made on the device), deleted (tombstone) and rev
+-- (global change number). Clients call public.milkbook_sync(changes jsonb, since bigint), which applies their
+-- changes and returns everything with rev > since. If a record changed on the server since the device last saw it,
+-- the most recent edit wins and the other value is stored in public.milkbook_conflicts. Identical retries are no-ops.

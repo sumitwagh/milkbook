@@ -33,11 +33,13 @@ struct HomeView: View {
                 .padding(.horizontal, Layout.screenPadding)
                 .padding(.top, 8)
                 .padding(.bottom, 32)
+                .readableWidth()
             }
-            .refreshable { await SyncService.shared.sync() }
+            .refreshable { await SyncService.shared.sync(full: true) }
             .background(Color(.systemGroupedBackground))
             .navigationTitle("MilkBook")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { SyncBadge() } }
             .sheet(item: $editing) { DayEditor(ymd: $0.ymd) }
             .sheet(isPresented: $addingPayment) { PaymentEditor(payment: nil, suggested: max(0, balance)) }
         }

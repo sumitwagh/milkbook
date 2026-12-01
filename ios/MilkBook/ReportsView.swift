@@ -98,8 +98,9 @@ struct ReportsView: View {
                 .padding(.horizontal, Layout.screenPadding)
                 .padding(.top, 8)
                 .padding(.bottom, 32)
+                .readableWidth()
             }
-            .refreshable { await SyncService.shared.sync() }
+            .refreshable { await SyncService.shared.sync(full: true) }
             .background(Color(.systemGroupedBackground))
             .navigationTitle("Reports")
             .navigationBarTitleDisplayMode(.inline)

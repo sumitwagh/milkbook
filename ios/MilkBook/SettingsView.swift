@@ -34,7 +34,7 @@ struct SettingsView: View {
                                 .foregroundStyle(syncColor)
                                 .lineLimit(2)
                             Spacer(minLength: 8)
-                            Button("Sync now") { Task { await sync.sync() } }
+                            Button("Sync now") { Task { await sync.sync(full: true) } }
                                 .font(.subheadline.weight(.semibold))
                                 .buttonStyle(.borderless)
                                 .disabled(sync.state == .syncing)
@@ -211,9 +211,11 @@ struct SettingsView: View {
             .sheet(item: $share) { ShareSheet(items: [$0.url]).ignoresSafeArea() }
             .sheet(isPresented: $showAuth) { AuthSheet() }
             .confirmationDialog("Sign out of sync?", isPresented: $confirmSignOut, titleVisibility: .visible) {
-                Button("Sign out", role: .destructive) { sync.signOut() }
+                Button(sync.pendingCount > 0 ? "Sign out anyway" : "Sign out", role: .destructive) { sync.signOut() }
             } message: {
-                Text("Your records stay on this iPhone and in your account. Sign in again to resume syncing.")
+                Text(sync.pendingCount > 0
+                     ? "\(sync.pendingCount) change\(sync.pendingCount == 1 ? "" : "s") on this device haven’t synced yet and will be lost. Connect to the internet first to keep them."
+                     : "Your records stay safe in your account and are removed from this device. Sign in again to see them.")
             }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
                 switch result {
