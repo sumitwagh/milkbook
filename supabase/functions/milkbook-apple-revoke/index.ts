@@ -19,13 +19,25 @@ const cors = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
 
+/** Accepts the .p8 contents with or without the BEGIN/END lines, and with real or escaped line breaks. */
+function normalizePem(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const body = raw
+    .replace(/\\n/g, "\n")
+    .replace(/-----(BEGIN|END) PRIVATE KEY-----/g, "")
+    .replace(/\s+/g, "");
+  if (!body) return undefined;
+  const lines = body.match(/.{1,64}/g) ?? [];
+  return `-----BEGIN PRIVATE KEY-----\n${lines.join("\n")}\n-----END PRIVATE KEY-----`;
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ error: "Use POST" }, 405);
 
   const teamId = Deno.env.get("APPLE_TEAM_ID");
   const keyId = Deno.env.get("APPLE_KEY_ID");
-  const privateKey = Deno.env.get("APPLE_PRIVATE_KEY")?.replace(/\\n/g, "\n");
+  const privateKey = normalizePem(Deno.env.get("APPLE_PRIVATE_KEY"));
   const allowed = (Deno.env.get("APPLE_CLIENT_IDS") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   if (!teamId || !keyId || !privateKey || !allowed.length) {
     return json({ revoked: false, configured: false, error: "Apple revocation isn’t configured on the server." }, 200);
