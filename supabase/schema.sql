@@ -404,6 +404,8 @@ begin
        where user_id = auth.uid() and created_at > now() - interval '1 hour') >= 20 then return; end if;
   insert into public.milkbook_client_errors (platform, app_version, message)
   values (case when platform = 'ios' then 'ios' else 'web' end, left(coalesce(app_version, ''), 20), left(coalesce(message, ''), 500));
+  -- Retention promised in the Privacy Policy: error reports are kept for up to 90 days.
+  delete from public.milkbook_client_errors where created_at < now() - interval '90 days';
 end $$;
 
 -- ───────────────────────── Admin (privacy-first: totals + account metadata only) ─────────────────────────
