@@ -1,6 +1,6 @@
 // MilkBook offline support: the app shell and libraries are cached so the site opens without a connection.
 // Account data never passes through this cache — it lives in the page's own offline store and syncs with Supabase.
-const CACHE = 'milkbook-shell-v1';
+const CACHE = 'milkbook-shell-v2';
 const CORE = ['/', '/manifest.json', '/icon-192.png', '/icon-512.png', '/icon-180.png'];
 const LIBS = ['cdn.jsdelivr.net', 'cdnjs.cloudflare.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
@@ -19,10 +19,11 @@ self.addEventListener('fetch', e => {
   if (url.hostname.endsWith('supabase.co')) return; // sync and sign-in always go to the network
   if (req.mode === 'navigate') {
     // Newest page when online, cached page when offline.
+    const key = url.pathname === '/' || url.pathname === '/index.html' ? '/' : url.pathname;
     e.respondWith(fetch(req).then(res => {
-      if (res.ok) caches.open(CACHE).then(c => c.put('/', res.clone()));
+      if (res.ok && key !== '/admin') { const copy = res.clone(); caches.open(CACHE).then(c => c.put(key, copy)); }
       return res;
-    }).catch(() => caches.match('/')));
+    }).catch(() => caches.match(key).then(hit => hit || caches.match('/'))));
     return;
   }
   if (url.origin === location.origin || LIBS.some(h => url.hostname.endsWith(h))) {

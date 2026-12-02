@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>MilkBook Admin</title>
+<link rel="icon" href="/icon-192.png">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f5f6f3,#0f1214);--card:light-dark(#fff,#181c1f);--ink:light-dark(#14202a,#e9edf0);--muted:light-dark(#5d6873,#9aa6b0);--line:light-dark(#e3e6e0,#2a3136);--brand:light-dark(#1d5bd6,#6f9dff);--r:light-dark(#c8372d,#ff7b72);--g:light-dark(#178a4c,#4cc38a)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+.wrap{max-width:1100px;margin:auto;padding:20px}
+header{display:flex;align-items:center;gap:12px;justify-content:space-between;margin-bottom:18px}
+header b{font-size:18px;display:flex;align-items:center;gap:10px}header img{width:30px;height:30px;border-radius:8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:16px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px}.stat span{color:var(--muted);font-size:13px}.stat b{display:block;font-size:26px;font-variant-numeric:tabular-nums}
+h2{font-size:16px;margin:0 0 12px}.muted{color:var(--muted)}.small{font-size:13px}
+input{font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);min-height:44px;width:100%}
+button{font:inherit;font-weight:600;padding:9px 16px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer;min-height:40px}
+button.pri{background:var(--brand);border-color:var(--brand);color:#fff}button.danger{color:var(--r)}button:disabled{opacity:.5}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+table{border-collapse:collapse;width:100%;font-size:13.5px}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--muted);font-weight:600}
+.scroll{overflow-x:auto}.err{color:var(--r);min-height:1.2em}
+.chart{display:flex;align-items:flex-end;gap:3px;height:90px}.chart i{flex:1;background:var(--brand);border-radius:3px 3px 0 0;min-height:2px}
+.note{background:light-dark(#eef3fd,#17233b);border-radius:10px;padding:10px 14px;font-size:13px}
+form.login{max-width:380px;margin:10vh auto}form.login>*{margin-bottom:12px}
+</style>
+</head>
+<body>
+<div class="wrap" id="app"><p class="muted">Loading…</p></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
+<script>
+{
+const SB_URL='https://fibzdavatlvqdtzwhlhx.supabase.co';
+const SB_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZpYnpkYXZhdGx2cWR0endobGh4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIyMjM4NzIsImV4cCI6MjEwNzc5OTg3Mn0._UIbgsUX-ZoLTbBiPTGf-y0VThX0SpSGcq5F2ALlY5A';
+const app=document.getElementById('app');
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const when=t=>t?new Date(t).toLocaleString('en-IN',{day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'}):'—';
+const sb=supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,storageKey:'milkbook-admin-auth'}});
+const head=email=>`<header><b><img src="/icon-192.png" alt="">MilkBook Admin</b><div class="row"><span class="small muted">${esc(email)}</span><button id="out">Sign out</button></div></header>`;
+
+function login(msg){
+ app.innerHTML=`<form class="login card" id="lf"><h2>MilkBook Admin</h2><p class="small muted">Sign in with an admin account.</p>
+  <input type="email" name="e" placeholder="Email" autocomplete="email" required><input type="password" name="p" placeholder="Password" autocomplete="current-password" required>
+  <p class="err small">${esc(msg||'')}</p><button class="pri" style="width:100%">Sign in</button></form>`;
+ document.getElementById('lf').onsubmit=async e=>{e.preventDefault();const f=e.target;f.querySelector('button').disabled=true;
+  const {error}=await sb.auth.signInWithPassword({email:f.e.value.trim(),password:f.p.value});
+  if(error){login(/invalid/i.test(error.message)?'Email or password is incorrect.':error.message);return}start()};
+}
+async function start(){
+ const {data:{session}}=await sb.auth.getSession();if(!session)return login();
+ const ok=await sb.rpc('milkbook_is_admin');
+ if(ok.error||ok.data!==true){app.innerHTML=head(session.user.email)+`<div class="card"><h2>Not an admin</h2><p class="muted">This account doesn’t have admin access.</p></div>`;bindOut();return}
+ const r=await sb.rpc('milkbook_admin_overview');
+ if(r.error){app.innerHTML=head(session.user.email)+`<div class="card err">${esc(r.error.message)}</div>`;bindOut();return}
+ const o=r.data,mx=Math.max(1,...o.signups_by_day.map(x=>x.n));
+ const st=(k,v)=>`<div class="stat"><span>${k}</span><b>${(+v).toLocaleString('en-IN')}</b></div>`;
+ app.innerHTML=head(session.user.email)+`
+ <div class="note" style="margin-bottom:16px">Privacy-first: this panel shows totals and account metadata only. It cannot show anyone’s deliveries, notes or payments.</div>
+ <div class="grid">${st('Users',o.users)}${st('Households',o.households)}${st('Shared households',o.shared_households)}${st('Active · 7 days',o.active_7d)}${st('Active · 30 days',o.active_30d)}${st('New users · 30 days',o.signups_30d)}${st('Day entries',o.day_entries)}${st('Payments',o.payments)}${st('Sync conflicts · 30 days',o.conflicts_30d)}${st('App errors · 7 days',o.errors_7d)}</div>
+ <div class="card"><h2>New users, last 30 days</h2><div class="chart" role="img" aria-label="New users per day">${o.signups_by_day.map(x=>`<i style="height:${x.n/mx*100}%" title="${esc(x.day)}: ${x.n}"></i>`).join('')}</div></div>
+ <div class="card"><h2>Find a user</h2><p class="small muted">Use this to answer a support request. Shows account details and record counts.</p>
+  <form id="ff" class="row"><input name="q" placeholder="At least 3 letters of their email" style="flex:1;min-width:220px"><button class="pri">Search</button></form><div id="res" style="margin-top:12px"></div></div>
+ <div class="card"><h2>Recent app errors</h2>${o.recent_errors.length?`<div class="scroll"><table><tr><th>When</th><th>App</th><th>Message</th></tr>${o.recent_errors.map(e=>`<tr><td>${when(e.at)}</td><td>${esc(e.platform)} ${esc(e.version)}</td><td>${esc(e.message)}</td></tr>`).join('')}</table></div>`:'<p class="muted">No errors reported.</p>'}</div>`;
+ bindOut();
+ document.getElementById('ff').onsubmit=async e=>{e.preventDefault();const q=e.target.q.value.trim(),out=document.getElementById('res');
+  if(q.length<3){out.innerHTML='<p class="err small">Type at least 3 letters.</p>';return}
+  const r=await sb.rpc('milkbook_admin_find',{email_query:q});if(r.error){out.innerHTML=`<p class="err small">${esc(r.error.message)}</p>`;return}
+  out.innerHTML=r.data.length?`<div class="scroll"><table><tr><th>Email</th><th>Joined</th><th>Last sign-in</th><th>Household</th><th>Records</th><th></th></tr>${r.data.map(u=>`<tr><td>${esc(u.email)}${u.email_confirmed?'':' <span class="small muted">(unconfirmed)</span>'}</td><td>${when(u.created_at)}</td><td>${when(u.last_sign_in_at)}</td><td>${u.household_id?`${esc(u.role)} · ${u.members} member${u.members>1?'s':''}`:'—'}</td><td>${u.day_entries} days · ${u.payments} payments<br><span class="small muted">Last change ${when(u.last_activity)}</span></td><td>${u.user_id===session.user.id?'':`<button class="danger" data-del="${esc(u.user_id)}" data-email="${esc(u.email)}">Delete</button>`}</td></tr>`).join('')}</table></div>`:'<p class="muted">No users found.</p>';
+  out.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{
+   const typed=prompt(`Delete ${b.dataset.email} permanently?\n\nOnly do this when the user has asked. Type their email to confirm.`);
+   if(typed===null)return;if(typed.trim().toLowerCase()!==b.dataset.email.toLowerCase()){alert('The email didn’t match. Nothing was deleted.');return}
+   b.disabled=true;const d=await sb.rpc('milkbook_admin_delete_user',{target:b.dataset.del});
+   if(d.error){b.disabled=false;alert(d.error.message);return}b.closest('tr').remove()});
+ };
+}
+function bindOut(){const b=document.getElementById('out');if(b)b.onclick=async()=>{await sb.auth.signOut();login()}}
+start();
+}
+</script>
+</body>
+</html>

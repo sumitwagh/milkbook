@@ -264,13 +264,19 @@ const VIEWS=[['dashboard','Home','M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6
 const ico=(d,w=1.8)=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
 const I={drop:'M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z',check:'M5 12.5l4.5 4.5L19 7.5',x:'M6 6l12 12M18 6 6 18',rupee:'M7 4h10M7 8.5h10M7 4c5 0 7 1.6 7 4.5S12 13 7 13l8 7',wallet:'M3 7h15a3 3 0 0 1 3 3v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM16.5 14h.5',scale:'M12 3v18M5 21h14M6 8l-3 6a3 3 0 0 0 6 0zM18 8l-3 6a3 3 0 0 0 6 0zM6 8h12',left:'M15 18l-6-6 6-6',right:'M9 18l6-6-6-6',note:'M5 4h10l4 4v12H5zM14 4v5h5M8 13h8M8 17h5',edit:'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',trash:'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',dl:'M12 4v11M7 10l5 5 5-5M5 20h14',plus:'M12 5v14M5 12h14',copy:'M8 8h12v12H8zM4 16V4h12'};
 const WD=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
-const DEF={name:'',phone:'',price:60,qty:1,schedule:[0,1,2,3,4,5,6],autoDeliver:true,startDate:'',dueDay:5,v:2};
+const DEF={name:'',phone:'',price:60,qty:1,schedule:[0,1,2,3,4,5,6],autoDeliver:true,startDate:'',dueDay:5,currency:'INR',rates:[],v:2};
 const LABEL={delivered:'Delivered',special:'Special entry',missed:'Not delivered',pending:'Not updated',off:'No delivery day',future:'Upcoming',untracked:'Before tracking'};
 const METHODS=['Cash','UPI','Bank Transfer'];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pad=n=>String(n).padStart(2,'0');
 const r2=x=>Math.round((+x||0)*100)/100;
-const money=x=>{x=r2(x);return (x<0?'−':'')+'₹'+Math.abs(x).toLocaleString('en-IN',{maximumFractionDigits:2})};
+const CURRENCIES=[['INR','Indian Rupee'],['USD','US Dollar'],['EUR','Euro'],['GBP','British Pound'],['AED','UAE Dirham'],['SAR','Saudi Riyal'],['QAR','Qatari Riyal'],['KWD','Kuwaiti Dinar'],['OMR','Omani Rial'],['BHD','Bahraini Dinar'],['NPR','Nepalese Rupee'],['BDT','Bangladeshi Taka'],['PKR','Pakistani Rupee'],['LKR','Sri Lankan Rupee'],['SGD','Singapore Dollar'],['MYR','Malaysian Ringgit'],['IDR','Indonesian Rupiah'],['THB','Thai Baht'],['PHP','Philippine Peso'],['JPY','Japanese Yen'],['AUD','Australian Dollar'],['NZD','New Zealand Dollar'],['CAD','Canadian Dollar'],['CHF','Swiss Franc'],['KES','Kenyan Shilling'],['NGN','Nigerian Naira'],['ZAR','South African Rand'],['EGP','Egyptian Pound'],['TRY','Turkish Lira'],['BRL','Brazilian Real'],['MXN','Mexican Peso']];
+const SYM={};
+const cur=()=>(typeof S!=='undefined'&&S.settings.currency)||'INR';
+const curSym=(c=cur())=>SYM[c]||(SYM[c]=(()=>{try{return new Intl.NumberFormat('en',{style:'currency',currency:c,currencyDisplay:'narrowSymbol'}).formatToParts(0).find(p=>p.type==='currency').value}catch(e){return c+' '}})());
+const money=x=>{x=r2(x);return (x<0?'−':'')+curSym()+Math.abs(x).toLocaleString(cur()==='INR'?'en-IN':undefined,{maximumFractionDigits:2})};
+const APP_V='2.0.0';
+const curIco=()=>cur()==='INR'?I.rupee:'M3 6h18v12H3zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 9v.01M18 15v.01';
 const lit=q=>(+q).toLocaleString('en-IN',{maximumFractionDigits:2})+' L';
 const mkey=(y,m)=>`m-${y}-${pad(m+1)}`;
 const dim=(y,m)=>new Date(y,m+1,0).getDate();
@@ -299,7 +305,13 @@ function apply(id,data){
  else if(id==='payments')S.payments=Array.isArray(data.list)?data.list.filter(p=>p&&typeof p==='object'):[];
  else if(/^m-\d{4}-\d{2}$/.test(id))S.months[id]=data.days&&typeof data.days==='object'?data.days:{};
 }
-function clean(s){s.price=+s.price>=0?+s.price:60;s.qty=+s.qty>0?+s.qty:1;s.schedule=Array.isArray(s.schedule)?s.schedule.map(Number).filter(n=>n>=0&&n<7):DEF.schedule;s.dueDay=Math.min(28,Math.max(1,+s.dueDay||5));if(!(s.v>=2)){s.autoDeliver=true;s.v=2}s.autoDeliver=!!s.autoDeliver;return s}
+function clean(s){s.price=+s.price>=0?+s.price:60;s.qty=+s.qty>0?+s.qty:1;s.schedule=Array.isArray(s.schedule)?s.schedule.map(Number).filter(n=>n>=0&&n<7):DEF.schedule;s.dueDay=Math.min(28,Math.max(1,+s.dueDay||5));if(!(s.v>=2)){s.autoDeliver=true;s.v=2}s.autoDeliver=!!s.autoDeliver;
+ s.currency=/^[A-Z]{3}$/.test(s.currency||'')?s.currency:'INR';
+ s.rates=(Array.isArray(s.rates)?s.rates:[]).filter(r=>r&&parseIso(r.from)).map(r=>({from:r.from,price:+r.price>=0?+r.price:s.price,qty:+r.qty>0?+r.qty:s.qty,schedule:Array.isArray(r.schedule)?r.schedule.map(Number).filter(n=>n>=0&&n<7):s.schedule})).sort((a,b)=>a.from.localeCompare(b.from));
+ return s}
+/* Rate history: each entry applies from its date until the next one, so changing the price never rewrites past bills. */
+function rateAt(n){let r=null;for(const x of S.settings.rates){const p=parseIso(x.from);if(num(p.y,p.m,p.d)<=n)r=x;else break}return r||S.settings}
+const rateFor=(y,m,d)=>({...S.settings,...(()=>{const r=rateAt(num(y,m,d));return{price:r.price,qty:r.qty,schedule:r.schedule}})()});
 function saveLocal(){try{localStorage.setItem(LS,JSON.stringify({settings:S.settings,months:S.months,payments:S.payments}));setSync('local')}catch(e){setSync('err','Not saved')}}
 function save(id){
  if(S.mode==='sb'){sbMark(id);return}
@@ -362,14 +374,18 @@ async function sbInit(){
  if(!window.supabase||!window.supabase.createClient)return localFallback();
  sb=window.supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
  sb.auth.onAuthStateChange((ev,session)=>{
+  if(ev==='PASSWORD_RECOVERY'){setTimeout(()=>passwordModal('Set a new password','Choose a new password for your MilkBook account.'),400)}
+  if(ev==='USER_UPDATED'&&session&&sbUser){sbUser=session.user;if(S.view==='setup'&&!layer.innerHTML)render()}
   if(ev==='SIGNED_OUT'){sbUser=null;sbHH=null;sbMembers=[];clearTimeout(E.timer);E=freshEngine();if(sbChan){sb.removeChannel(sbChan);sbChan=null}S.mode='auth';S.months={};S.payments=[];S.settings={...DEF};S.ready=true;setSync('local','Signed out');render()}
   else if(session&&!sbUser&&(ev==='SIGNED_IN'||ev==='INITIAL_SESSION'))sbStart(session.user);
  });
  let session=null;try{session=(await sb.auth.getSession()).data.session}catch(e){}
- if(session){if(!sbUser)await sbStart(session.user)}else if(!sbUser){S.mode='auth';S.ready=true;setSync('local','Not signed in');render()}
+ let lo=false;try{lo=!!localStorage.getItem('milkbook-local')}catch(e){}
+ if(session){if(!sbUser)await sbStart(session.user)}else if(!sbUser&&lo)localFallback();else if(!sbUser){S.mode='auth';S.ready=true;setSync('local','Not signed in');render()}
 }
 async function sbStart(user){
  if(sbUser&&sbUser.id===user.id)return;
+ try{localStorage.removeItem('milkbook-local')}catch(e){}
  sbUser=user;S.mode='sb';
  let hh=null;
  try{const r=await sb.rpc('milkbook_my_household');chk(r);hh=r.data;try{localStorage.setItem('milkbook-hh-'+user.id,JSON.stringify(hh))}catch(_){}}
@@ -493,7 +509,7 @@ async function sbFlush(){
   persistE();
  }catch(e){
   if(String(e&&e.message)!=='household changed'){
-   E.retry++;E.error=isNetErr(e)?'offline':((e&&e.message)||'Sync failed');
+   E.retry++;E.error=isNetErr(e)?'offline':((e&&e.message)||'Sync failed');if(E.error!=='offline')logError('sync: '+E.error);
    if(!S.ready){S.ready=true;S.netErr=!E.lastOk}
    E.timer=setTimeout(sbFlush,Math.min(60000,2000*2**Math.min(E.retry,5)));
   }
@@ -552,22 +568,28 @@ function syncInfo(){
   <p class="small muted">${state} When two devices change the same entry, the most recent edit is kept.</p>`,
   `<button class="btn" data-act="close">Close</button><button class="btn pri" data-act="syncnow">Sync now</button>`);
 }
-function vAuth(){const up=S.authMode==='up';return `<section class="view"><div class="card" style="max-width:460px;margin:5vh auto 0;padding:28px">
- <h1 style="font-size:28px">${up?'Create your account':'Sign in to MilkBook'}</h1>
- <p class="muted" style="margin:8px 0 20px">Your deliveries and payments sync between this website and the MilkBook iPhone app.</p>
+const APPLE_SIGNIN=false; // turn on once the Apple provider is configured in Supabase (needs a paid Apple Developer account)
+function vAuth(){const up=S.authMode==='up',rs=S.authMode==='reset';return `<section class="view"><div class="card" style="max-width:460px;margin:5vh auto 0;padding:28px">
+ <h1 style="font-size:28px">${rs?'Reset your password':up?'Create your account':'Sign in to MilkBook'}</h1>
+ <p class="muted" style="margin:8px 0 20px">${rs?'Enter your account email and we’ll send you a link to set a new password.':'Your deliveries and payments sync between this website and the MilkBook iPhone app.'}</p>
+ ${APPLE_SIGNIN&&!rs?`<button class="btn" data-act="apple" style="width:100%;background:#000;color:#fff;border-color:#000"> Continue with Apple</button><p class="small muted" style="text-align:center;margin:12px 0">or use your email</p>`:''}
  <form id="authf" class="form" novalidate>
   <label class="field"><span>Email</span><input type="email" name="email" autocomplete="email" inputmode="email" required></label>
-  <label class="field"><span>Password</span><input type="password" name="password" autocomplete="${up?'new-password':'current-password'}" minlength="6" required>${up?'<small>At least 6 characters.</small>':''}</label>
+  ${rs?'':`<label class="field"><span>Password</span><input type="password" name="password" autocomplete="${up?'new-password':'current-password'}" minlength="${up?8:6}" required>${up?'<small>At least 8 characters.</small>':''}</label>`}
   <p class="err field" id="aerr" role="alert"></p>
-  <button class="btn pri" type="submit" style="width:100%">${up?'Create account':'Sign in'}</button>
+  <button class="btn pri" type="submit" style="width:100%">${rs?'Send reset link':up?'Create account':'Sign in'}</button>
  </form>
- <button class="btn ghost" data-act="authswitch" style="margin-top:10px;width:100%">${up?'I already have an account':'New here? Create an account'}</button>
+ ${!up&&!rs?'<button class="btn ghost sm" data-act="forgot" style="margin-top:8px;width:100%">Forgot password?</button>':''}
+ <button class="btn ghost" data-act="authswitch" style="margin-top:6px;width:100%">${rs?'Back to sign in':up?'I already have an account':'New here? Create an account'}</button>
+ ${up?'<p class="small muted" style="margin-top:12px;text-align:center">By creating an account you agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Use</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</p>':''}
+ <p class="small muted" style="margin-top:14px;text-align:center">You can also <button class="link" data-act="uselocal" style="display:inline;padding:0">use MilkBook without an account</button> — records stay in this browser.</p>
+ ${LEGAL}
  </div></section>`}
 
 /* ---------- calculations ---------- */
 function startNum(){const p=parseIso(S.settings.startDate);return p?num(p.y,p.m,p.d):0}
 function dayInfo(y,m,d){
- const st=S.settings,rec=(S.months[mkey(y,m)]||{})[d],t=todayNum(),n=num(y,m,d),wd=new Date(y,m,d).getDay(),sched=st.schedule.includes(wd);
+ const st=rateFor(y,m,d),rec=(S.months[mkey(y,m)]||{})[d],t=todayNum(),n=num(y,m,d),wd=new Date(y,m,d).getDay(),sched=st.schedule.includes(wd);
  const o={y,m,d,n,wd,rec,sched,today:n===t,future:n>t,q:0,p:0,cost:0,auto:false,note:rec&&rec.note||''};
  if(rec&&rec.s==='d'){o.status=rec.adj?'special':'delivered';o.q=+rec.q||0;o.p=+rec.p||0}
  else if(rec&&rec.s==='n')o.status='missed';
@@ -612,13 +634,13 @@ function setRec(y,m,d,rec,msg){
  if(msg)toast(msg,()=>{S.months[k]={...(S.months[k]||{})};if(prev)S.months[k][d]=prev;else delete S.months[k][d];save(k);render()});
 }
 function mark(y,m,d,s){
- const st=S.settings,prev=(S.months[mkey(y,m)]||{})[d],note=prev&&prev.note||'';
+ const st=rateFor(y,m,d),prev=(S.months[mkey(y,m)]||{})[d],note=prev&&prev.note||'';
  if(s==='d'){const q=prev&&prev.s==='d'?prev.q:st.qty,p=prev&&prev.s==='d'?prev.p:st.price;setRec(y,m,d,{s:'d',q,p,note,adj:!!(prev&&prev.s==='d'&&prev.adj),t:Date.now()},`${fmtDate(y,m,d)} marked delivered · ${lit(q)}`)}
  else setRec(y,m,d,{s:'n',note,t:Date.now()},`${fmtDate(y,m,d)} marked not delivered`);
 }
 function markAllPending(y,m){
  const k=mkey(y,m),before={...(S.months[k]||{})},st=S.settings;let n=0;
- const nx={...before};monthStats(y,m).days.forEach(i=>{if(i.status==='pending'){nx[i.d]={s:'d',q:st.qty,p:st.price,note:'',adj:false,t:Date.now()};n++}});
+ const nx={...before};monthStats(y,m).days.forEach(i=>{if(i.status==='pending'){const rt=rateFor(y,m,i.d);nx[i.d]={s:'d',q:rt.qty,p:rt.price,note:'',adj:false,t:Date.now()};n++}});
  if(!n)return;S.months[k]=nx;save(k);render();
  toast(`${n} day${n>1?'s':''} marked delivered`,()=>{S.months[k]=before;save(k);render()});
 }
@@ -651,6 +673,121 @@ function confirmBox(title,text,ok,danger){
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&layer.innerHTML){layer.querySelector('.scrim')?.dispatchEvent(new Event('close-x'));closeModal()}});
 const emptyArt=`<svg viewBox="0 0 72 72" aria-hidden="true"><circle cx="36" cy="36" r="34" fill="var(--sunk)"/><path d="M29 16h14v6l5 8c.6 1 1 2.1 1 3.3V54a3 3 0 0 1-3 3H26a3 3 0 0 1-3-3V33.3c0-1.2.4-2.3 1-3.3l5-8z" fill="var(--card)" stroke="var(--line)" stroke-width="2"/><path d="M23.5 40c4-2 8.3-2 12.5 0s8.5 2 12.5 0V54a3 3 0 0 1-3 3H26.5a3 3 0 0 1-3-3z" fill="var(--bb)"/><rect x="28" y="13" width="16" height="5" rx="2" fill="var(--brand)"/></svg>`;
 const empty=(t,s,a='')=>`<div class="empty">${emptyArt}<b>${t}</b><p>${s}</p>${a?`<div class="row" style="justify-content:center;margin-top:14px">${a}</div>`:''}</div>`;
+
+/* ---------- rate history, away, share, account ---------- */
+function hasHistory(){const t=now(),sn=startNum();return Object.keys(S.months).length>0||(sn&&sn<num(t.y,t.m,t.d))}
+function upcomingRate(){const t=todayNum(),r=S.settings.rates.find(x=>{const p=parseIso(x.from);return num(p.y,p.m,p.d)>t});if(!r)return '';const p=parseIso(r.from);return `<p class="small" style="margin-top:6px"><b>Scheduled change:</b> ${money(r.price)}/L · ${lit(r.qty)} from ${fmtDate(p.y,p.m,p.d,{day:'numeric',month:'long',year:'numeric'})}.</p>`}
+function askFrom(){
+ const t=now(),td=iso(t.y,t.m,t.d);
+ return new Promise(res=>{let done=false;const fin=v=>{if(done)return;done=true;res(v)};
+  modal('When does this change start?',`<form class="form" id="fromf" novalidate><p class="muted" style="margin:0">Days before this date keep the old price, quantity and delivery days, so bills you’ve already worked out stay the same.</p>
+   <label class="field"><span>Starts from</span><input type="date" name="from" value="${td}"></label>
+   <label class="radio"><input type="checkbox" name="all"><span><b>Apply to every past day too</b><span class="small muted">Only to fix a mistake. All past bills will be recalculated with the new values.</span></span></label><p class="err field" id="ferr" role="alert"></p></form>`,
+   `<button class="btn" data-x="0">Cancel</button><button class="btn pri" data-x="1">Save change</button>`,sh=>{
+    const f=sh.querySelector('#fromf');f.all.onchange=()=>{f.from.disabled=f.all.checked};
+    sh.querySelector('[data-x="0"]').onclick=()=>{closeModal();fin(null)};
+    const go=e=>{e&&e.preventDefault();if(!f.all.checked&&!parseIso(f.from.value)){f.querySelector('#ferr').textContent='Choose a date.';return}closeModal();fin({all:f.all.checked,from:f.from.value})};
+    sh.querySelector('[data-x="1"]').onclick=go;f.onsubmit=go;
+    sh.closest('.scrim').addEventListener('close-x',()=>fin(null))});
+ });
+}
+function awayEditor(){
+ const t=now(),td=iso(t.y,t.m,t.d),tm=new Date(t.y,t.m,t.d+1),tmIso=iso(tm.getFullYear(),tm.getMonth(),tm.getDate());
+ modal('Away for a few days',`<form class="form" id="awayf" novalidate><p class="muted" style="margin:0">Every delivery day in this range is marked not delivered, so it isn’t billed. Use it for holidays, or when the milkman is on leave.</p>
+  <div class="f2"><label class="field"><span>From</span><input type="date" name="a" value="${td}" required></label><label class="field"><span>To</span><input type="date" name="b" value="${tmIso}" required></label></div>
+  <label class="field"><span>Note</span><input type="text" name="note" maxlength="120" value="I was out of town"></label><p class="err field" id="aerr2" role="alert"></p></form>`,
+  `<button class="btn" data-act="close">Cancel</button><button class="btn pri" data-x="save">Mark days</button>`,sh=>{
+   const f=sh.querySelector('#awayf'),err=sh.querySelector('#aerr2');
+   const go=e=>{e&&e.preventDefault();const a=parseIso(f.a.value),b=parseIso(f.b.value);
+    if(!a||!b){err.textContent='Choose both dates.';return}
+    let d0=new Date(a.y,a.m,a.d),d1=new Date(b.y,b.m,b.d);if(d1<d0)[d0,d1]=[d1,d0];
+    if((d1-d0)/864e5>92){err.textContent='Pick a range of up to three months.';return}
+    const before={},note=f.note.value.trim().slice(0,120);let n=0;
+    for(let d=new Date(d0);d<=d1;d.setDate(d.getDate()+1)){const y=d.getFullYear(),m=d.getMonth(),dd=d.getDate(),i=dayInfo(y,m,dd);
+     if(i.status==='untracked'||!i.sched)continue;const k=mkey(y,m);if(!(k in before))before[k]={...(S.months[k]||{})};
+     S.months[k]={...(S.months[k]||{}),[dd]:{s:'n',note:note||(i.rec&&i.rec.note)||'',t:Date.now()}};n++}
+    closeModal();if(!n){toast('No delivery days in that range.');return}
+    for(const k in before)save(k);render();
+    toast(`${n} day${n>1?'s':''} marked not delivered`,()=>{for(const k in before){S.months[k]=before[k];save(k)}render()})};
+   sh.querySelector('[data-x=save]').onclick=go;f.onsubmit=go});
+}
+function billText(s){
+ const st=S.settings,lines=[`*Milk bill — ${mName(s.y,s.m)} ${s.y}*`];
+ if(st.name)lines.push(st.name);
+ lines.push('',`Delivered: ${s.delivered} days · ${lit(s.litres)}`);if(s.missed)lines.push(`Not delivered: ${s.missed} days`);
+ if(Math.abs(s.opening)>0.004)lines.push(`${s.opening>0?'Previous balance':'Advance from earlier'}: ${money(Math.abs(s.opening))}`);
+ lines.push(`Milk cost: ${money(s.cost)}`);if(s.paid)lines.push(`Paid: ${money(s.paid)}`);
+ lines.push(s.closing<-0.004?`*Advance: ${money(-s.closing)}*`:`*Amount due: ${money(Math.max(0,s.closing))}*`,'','— sent from MilkBook');
+ return lines.join('\n');
+}
+async function shareBill(){
+ const s=findM(ledger(),S.rep.y,S.rep.m),text=billText(s);
+ if(navigator.share){try{await navigator.share({title:`Milk bill ${mName(s.y,s.m)} ${s.y}`,text});return}catch(e){if(e&&e.name==='AbortError')return}}
+ const ph=(S.settings.phone||'').replace(/\D/g,'');
+ window.open(`https://wa.me/${ph.length>=10?(ph.length===10&&cur()==='INR'?'91'+ph:ph):''}?text=${encodeURIComponent(text)}`,'_blank','noopener');
+}
+const LEGAL=`<p class="small muted" style="margin-top:14px;text-align:center"><a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a> · <a href="/terms" target="_blank" rel="noopener">Terms of Use</a> · <a href="/support" target="_blank" rel="noopener">Support</a></p>`;
+function vAccount(){
+ if(S.mode!=='sb')return '';
+ return `<div class="card" style="margin-top:16px"><div class="sect" style="padding:4px 0 0;border:0"><div><h3>Account</h3><p class="small muted">Signed in as <b style="overflow-wrap:anywhere">${esc(sbUser&&sbUser.email||'')}</b></p></div>
+  <div class="row"><button class="btn" data-act="chemail">Change email</button><button class="btn" data-act="chpass">Change password</button><button class="btn" data-act="signout">Sign out</button><button class="btn danger" data-act="delacct">${ico(I.trash)} Delete account</button></div></div></div>`;
+}
+function vAbout(){return `<div class="card" style="margin-top:16px"><div class="sect" style="padding:4px 0 0;border:0"><div><h3>About</h3><p class="small muted">MilkBook ${APP_V} · Made in Pune</p></div>
+ <div class="row"><a class="btn" href="/support" target="_blank" rel="noopener">Help & support</a><a class="btn ghost" href="/privacy" target="_blank" rel="noopener">Privacy Policy</a><a class="btn ghost" href="/terms" target="_blank" rel="noopener">Terms of Use</a></div></div></div>`}
+function passwordModal(title,intro){
+ modal(esc(title),`<form class="form" id="pwf" novalidate>${intro?`<p class="muted" style="margin:0">${esc(intro)}</p>`:''}<label class="field"><span>New password</span><input type="password" name="pw" autocomplete="new-password" minlength="8" required autofocus><small>At least 8 characters.</small></label><label class="field"><span>Type it again</span><input type="password" name="pw2" autocomplete="new-password" required></label><p class="err field" id="pwerr" role="alert"></p></form>`,
+ `<button class="btn" data-act="close">Cancel</button><button class="btn pri" data-x="save">Save password</button>`,sh=>{
+  const f=sh.querySelector('#pwf'),err=sh.querySelector('#pwerr'),b=sh.querySelector('[data-x=save]');
+  const go=async e=>{e&&e.preventDefault();if(f.pw.value.length<8){err.textContent='Use at least 8 characters.';f.pw.focus();return}if(f.pw.value!==f.pw2.value){err.textContent='The passwords don’t match.';f.pw2.focus();return}
+   b.disabled=true;const {error}=await sb.auth.updateUser({password:f.pw.value});b.disabled=false;
+   if(error){err.textContent=/same|different/i.test(error.message)?'Choose a password you haven’t used before.':/weak|pwned|leak/i.test(error.message)?'That password is too easy to guess — try a longer one.':error.message;return}
+   closeModal();toast('Password updated')};
+  b.onclick=go;f.onsubmit=go});
+}
+function emailModal(){
+ modal('Change email',`<form class="form" id="emf" novalidate><p class="muted" style="margin:0">We’ll send a confirmation link to the new address. Your email changes once you open it.</p><label class="field"><span>New email</span><input type="email" name="email" autocomplete="email" inputmode="email" required autofocus></label><p class="err field" id="emerr" role="alert"></p></form>`,
+ `<button class="btn" data-act="close">Cancel</button><button class="btn pri" data-x="save">Send link</button>`,sh=>{
+  const f=sh.querySelector('#emf'),err=sh.querySelector('#emerr'),b=sh.querySelector('[data-x=save]');
+  const go=async e=>{e&&e.preventDefault();const em=f.email.value.trim();if(!/^\S+@\S+\.\S+$/.test(em)){err.textContent='Enter a valid email address.';return}
+   b.disabled=true;const {error}=await sb.auth.updateUser({email:em},{emailRedirectTo:location.origin+'/'});b.disabled=false;
+   if(error){err.textContent=error.message;return}closeModal();toast('Check '+em+' for a confirmation link')};
+  b.onclick=go;f.onsubmit=go});
+}
+function deleteAccountModal(){
+ const shared=sbMembers.filter(m=>!m.is_me).length>0;
+ modal('Delete your account?',`<form class="form" id="delf" novalidate><p class="muted" style="margin:0">${shared?'Your login will be deleted. The shared household records stay with the other members of your household.':'Your login and all your MilkBook records — deliveries, payments and settings — will be permanently deleted.'} This can’t be undone.</p>
+  <p class="small muted" style="margin:0">Want a copy first? Use “Download backup” under Your data.</p>
+  <label class="field"><span>Type DELETE to confirm</span><input type="text" name="c" autocomplete="off" autocapitalize="characters" autofocus></label><p class="err field" id="delerr" role="alert"></p></form>`,
+ `<button class="btn" data-act="close">Cancel</button><button class="btn danger fill" data-x="del">Delete account</button>`,sh=>{
+  const f=sh.querySelector('#delf'),err=sh.querySelector('#delerr'),b=sh.querySelector('[data-x=del]');
+  const go=async e=>{e&&e.preventDefault();if(f.c.value.trim().toUpperCase()!=='DELETE'){err.textContent='Type DELETE to confirm.';return}
+   b.disabled=true;try{chk(await sb.rpc('milkbook_delete_account'))}catch(x){b.disabled=false;err.textContent=x.message||'Couldn’t delete your account. Check your connection.';return}
+   try{localStorage.removeItem(cacheKey());localStorage.removeItem('milkbook-hh-'+sbUser.id);localStorage.removeItem(LS)}catch(_){}
+   E=freshEngine();closeModal();try{await sb.auth.signOut({scope:'local'})}catch(_){}toast('Your account has been deleted')};
+  b.onclick=go;f.onsubmit=go});
+}
+function onboarding(){
+ try{if(localStorage.getItem('milkbook-onb'))return}catch(e){}
+ if(S.settings.name||Object.keys(S.months).length||S.payments.length)return;
+ const st=S.settings,lc=(navigator.language||'').toUpperCase(),guess=/IN$/.test(lc)?'INR':/US$/.test(lc)?'USD':/GB$/.test(lc)?'GBP':/AE$/.test(lc)?'AED':st.currency;
+ modal('Welcome to MilkBook',`<form class="form" id="onbf" novalidate><p class="muted" style="margin:0">Three quick details and your bill works itself out. Every delivery day counts automatically — you only mark the days milk didn’t come.</p>
+  <label class="field"><span>Milkman’s name</span><input type="text" name="name" maxlength="60" placeholder="e.g. Ramesh Dairy" autofocus></label>
+  <div class="f2"><label class="field"><span>Price per litre</span><input type="number" name="price" min="0" step="0.5" inputmode="decimal" value="${st.price}"></label>
+  <label class="field"><span>Litres a day</span><input type="number" name="qty" min="0.25" step="0.25" inputmode="decimal" value="${st.qty}"></label></div>
+  <label class="field"><span>Currency</span><select name="currency">${CURRENCIES.map(([c,n])=>`<option value="${c}" ${guess===c?'selected':''}>${esc(n)} (${esc(curSym(c).trim())})</option>`).join('')}</select></label>
+  <p class="err field" id="onberr" role="alert"></p></form>`,
+ `<button class="btn ghost" data-x="skip">Skip</button><button class="btn pri" data-x="go">Start tracking</button>`,sh=>{
+  const f=sh.querySelector('#onbf'),done=()=>{try{localStorage.setItem('milkbook-onb','1')}catch(e){}};
+  sh.querySelector('[data-x=skip]').onclick=()=>{done();closeModal()};
+  const go=e=>{e&&e.preventDefault();const price=r2(f.price.value),qty=r2(f.qty.value);
+   if(!(price>=0)||f.price.value===''){sh.querySelector('#onberr').textContent='Enter the price per litre.';return}
+   if(!(qty>0&&qty<=50)){sh.querySelector('#onberr').textContent='Litres a day must be between 0.25 and 50.';return}
+   S.settings=clean({...S.settings,name:f.elements['name'].value.trim().slice(0,60),price,qty,currency:f.currency.value,rates:[]});save('settings');done();closeModal();render();toast('All set — today is counted as delivered')};
+  sh.querySelector('[data-x=go]').onclick=go;f.onsubmit=go;
+  sh.closest('.scrim').addEventListener('close-x',done)});
+}
+const logged=new Set();
+function logError(msg){try{msg=String(msg||'').slice(0,500);if(!msg||logged.has(msg)||!sb||!sbUser)return;logged.add(msg);sb.rpc('milkbook_log_error',{platform:'web',app_version:APP_V,message:msg}).then(()=>{},()=>{})}catch(e){}}
 
 /* ---------- views ---------- */
 function vDashboard(){
@@ -693,7 +830,7 @@ function vDashboard(){
   ${stat('Deliveries',`${s.delivered}`,`of ${s.scheduled} delivery days so far`,'tg',I.check)}
   ${stat('Milk received',lit(s.litres),`Avg ${s.delivered?lit(r2(s.litres/s.delivered)):'0 L'} per delivery`,'tb',I.drop)}
   ${stat('Missed',`${s.missed}`,s.missed?'Not billed':'No missed deliveries','tr',I.x)}
-  ${stat('Milk cost',money(s.cost),`${mName(t.y,t.m)} ${t.y}`,'tb',I.rupee)}
+  ${stat('Milk cost',money(s.cost),`${mName(t.y,t.m)} ${t.y}`,'tb',curIco())}
   ${stat('Paid',money(s.paid),`${s.pays.length} payment${s.pays.length===1?'':'s'} this month`,'tg',I.wallet)}
   ${stat(bal<-0.004?'Advance':'Outstanding',money(Math.abs(bal)),bal>0.004?`Due by ${st.dueDay} ${mName(...Object.values(nextM(t.y,t.m,1)),true)}`:bal<-0.004?'Will adjust against next bills':'Nothing to pay','ty',I.scale)}
  </div>
@@ -717,7 +854,7 @@ function vCalendar(){
  const isCur=y===t.y&&m===t.m;
  return `<section class="view">
  <div class="head"><div><h1>Delivery calendar</h1><p class="muted">${S.settings.autoDeliver?'Every delivery day counts as delivered automatically. Tap a day he didn’t come to mark it red.':'Tap a date to mark it or edit quantity, price and notes.'}</p></div>
-  <label class="switch"><input type="checkbox" data-act="quicktoggle" ${isQuick()?'checked':''}>${S.settings.autoDeliver?'One-tap “not delivered”':'Quick tap mode'}</label></div>
+  <div class="row"><button class="btn sm" data-act="away">Away for a few days</button><label class="switch"><input type="checkbox" data-act="quicktoggle" ${isQuick()?'checked':''}>${S.settings.autoDeliver?'One-tap “not delivered”':'Quick tap mode'}</label></div></div>
  <div class="grid" style="grid-template-columns:minmax(0,1fr)">
  <div class="card">
   <div class="cal-bar">
@@ -738,7 +875,7 @@ function vCalendar(){
 }
 
 function dayEditor(y,m,d){
- const i=dayInfo(y,m,d),st=S.settings,r=i.rec||{};
+ const i=dayInfo(y,m,d),st=rateFor(y,m,d),r=i.rec||{};
  const s0=r.s==='d'?'d':r.s==='n'?'n':'';const q0=r.s==='d'?+r.q:st.qty,p0=r.s==='d'?+r.p:st.price;
  const QS=[0.5,1,1.5,2,2.5,3],NOTES=['Milkman on leave','I was out of town','Extra milk received','Late delivery','Quality issue'];
  modal(esc(fmtDate(y,m,d,{weekday:'long',day:'numeric',month:'long',year:'numeric'})),
@@ -751,7 +888,7 @@ function dayEditor(y,m,d){
   <div id="dfields" class="form">
    <div class="field"><span>Quantity</span><div class="chips">${QS.map(q=>`<button type="button" class="chip ${q===q0?'on':''}" data-q="${q}">${lit(q)}</button>`).join('')}</div>
     <div class="inp" style="margin-top:6px"><input type="number" name="q" step="0.25" min="0.25" max="50" inputmode="decimal" value="${q0}" aria-label="Quantity in litres"><em>litres</em></div></div>
-   <div class="field"><span>Price per litre</span><div class="inp"><b>₹</b><input type="number" name="p" step="0.5" min="0" inputmode="decimal" value="${p0}"></div><small id="dsum"></small></div>
+   <div class="field"><span>Price per litre</span><div class="inp"><b>${esc(curSym())}</b><input type="number" name="p" step="0.5" min="0" inputmode="decimal" value="${p0}"></div><small id="dsum"></small></div>
    <label class="radio" style="padding:10px 14px"><input type="checkbox" name="adj" ${r.adj?'checked':''}><span><b>Mark as special entry</b><span class="small muted">Shown in blue. Turns on automatically when quantity or price differs from your usual.</span></span></label>
   </div>
   <div class="field"><span>Note</span><div class="chips">${NOTES.map(n=>`<button type="button" class="chip" data-n="${esc(n)}">${esc(n)}</button>`).join('')}</div>
@@ -788,7 +925,7 @@ function vPayments(){
  return `<section class="view">
  <div class="head"><div><h1>Payments</h1><p class="muted">Every payment you make to ${S.settings.name?esc(S.settings.name):'your milkman'}, and what’s left to pay.</p></div><button class="btn pri" data-act="pay">${ico(I.plus)} Record payment</button></div>
  <div class="grid g3">
-  ${stat('Total billed',money(billed),'All months so far','tb',I.rupee)}
+  ${stat('Total billed',money(billed),'All months so far','tb',curIco())}
   ${stat('Total paid',money(paid),`${S.payments.length} payment${S.payments.length===1?'':'s'}`,'tg',I.wallet)}
   ${stat(bal<-0.004?'Advance':'Outstanding',money(Math.abs(bal)),bal>0.004?'Still to pay':bal<-0.004?'Paid ahead — adjusts automatically':'Fully settled','ty',I.scale)}
  </div>
@@ -806,7 +943,7 @@ function payEditor(id){
  const p=id?S.payments.find(x=>x.id===id):null,L=ledger(),bal=L.length?L[L.length-1].closing:0,t=now();
  modal(p?'Edit payment':'Record a payment',
  `<form class="form" id="payf" novalidate>
-  <div class="field"><span>Amount</span><div class="inp"><b>₹</b><input type="number" name="amount" min="1" step="1" inputmode="decimal" value="${p?esc(p.amount):''}" placeholder="0" autofocus></div>
+  <div class="field"><span>Amount</span><div class="inp"><b>${esc(curSym())}</b><input type="number" name="amount" min="1" step="1" inputmode="decimal" value="${p?esc(p.amount):''}" placeholder="0" autofocus></div>
    ${!p&&bal>0.004?`<div class="chips" style="margin-top:4px"><button type="button" class="chip" data-a="${bal}">Full balance ${money(bal)}</button>${bal>200?`<button type="button" class="chip" data-a="${Math.round(bal/2)}">Half ${money(Math.round(bal/2))}</button>`:''}</div>`:''}
    <small>Paying less is a partial payment; paying more is kept as advance.</small></div>
   <div class="field"><span>Date</span><input type="date" name="date" value="${p?esc(p.date):iso(t.y,t.m,t.d)}" max="${iso(t.y+1,t.m,t.d)}"></div>
@@ -829,7 +966,7 @@ function vReports(){
  const rows=s.days.filter(i=>!['future','untracked'].includes(i.status));
  return `<section class="view">
  <div class="head"><div><h1>Reports</h1><p class="muted">Month-by-month record of deliveries, bills and payments.</p></div>
-  <div class="row">${S.dl||STANDALONE?`<button class="btn" data-act="xpdf">${ico(I.dl)} PDF</button><button class="btn" data-act="xxls">${ico(I.dl)} Excel</button>`:''}<button class="btn ${S.dl||STANDALONE?'ghost':''}" data-act="xcsv">${ico(I.copy)} Copy as table</button></div></div>
+  <div class="row">${S.dl||STANDALONE?`<button class="btn" data-act="xpdf">${ico(I.dl)} PDF</button><button class="btn" data-act="xxls">${ico(I.dl)} Excel</button>`:''}<button class="btn ${S.dl||STANDALONE?'ghost':''}" data-act="xcsv">${ico(I.copy)} Copy as table</button><button class="btn pri" data-act="sharebill">Share bill</button></div></div>
  <div class="card" style="margin-bottom:16px"><div class="cal-bar" style="margin:0">
   <div class="mnav"><button class="btn icon" data-act="repnav" data-s="-1" aria-label="Previous month">${ico(I.left,2)}</button><select data-act="repsel" aria-label="Choose month" style="width:auto;min-width:180px;font-weight:700">${opts.map(o=>`<option value="${o.y}-${o.m}" ${o.y===y&&o.m===m?'selected':''}>${mName(o.y,o.m)} ${o.y}</option>`).join('')}</select><button class="btn icon" data-act="repnav" data-s="1" aria-label="Next month">${ico(I.right,2)}</button></div>
   ${balPill(s.closing)}</div></div>
@@ -837,7 +974,7 @@ function vReports(){
   ${stat('Delivery days',`${s.delivered}`,`${s.special} special · ${s.pending} not updated`,'tg',I.check)}
   ${stat('Missed days',`${s.missed}`,'Excluded from bill','tr',I.x)}
   ${stat('Litres received',lit(s.litres),`${mName(y,m)} ${y}`,'tb',I.drop)}
-  ${stat('Milk cost',money(s.cost),Math.abs(s.opening)>0.004?`${s.opening>0?'Plus':'Less'} ${money(Math.abs(s.opening))} ${s.opening>0?'carried in':'advance'}`:'No carry-over','tb',I.rupee)}
+  ${stat('Milk cost',money(s.cost),Math.abs(s.opening)>0.004?`${s.opening>0?'Plus':'Less'} ${money(Math.abs(s.opening))} ${s.opening>0?'carried in':'advance'}`:'No carry-over','tb',curIco())}
   ${stat('Payments made',money(s.paid),`${s.pays.length} payment${s.pays.length===1?'':'s'}`,'tg',I.wallet)}
   ${stat(s.closing<-0.004?'Advance at month end':'Outstanding at month end',money(Math.abs(s.closing)),'Running balance','ty',I.scale)}
  </div>
@@ -873,15 +1010,15 @@ function vHousehold(){
 function vSetup(){
  const st=S.settings;
  return `<section class="view">
- <div class="head"><div><h1>Settings</h1><p class="muted">Your milkman, price and delivery days. Price changes apply to new entries only — past records keep their price.</p></div></div>
+ <div class="head"><div><h1>Settings</h1><p class="muted">Your milkman, price and delivery days. When you change the price, quantity or days, you choose the date it starts — earlier bills never change.</p>${upcomingRate()}</div></div>
  <form class="card" id="setf" novalidate>
   <div class="sect"><div><h3>Milkman</h3><p class="small muted">Shown on your bills and reports.</p></div><div class="f2">
    <label class="field"><span>Name</span><input type="text" name="name" maxlength="60" value="${esc(st.name)}" placeholder="e.g. Ramesh Dairy"></label>
    <label class="field"><span>Contact number</span><input type="tel" name="phone" maxlength="20" inputmode="tel" value="${esc(st.phone)}" placeholder="e.g. 98765 43210"></label></div></div>
   <div class="sect"><div><h3>Milk & price</h3><p class="small muted">Used whenever you tap “Delivered”.</p></div><div class="f2">
-   <label class="field"><span>Price per litre</span><div class="inp"><b>₹</b><input type="number" name="price" min="0" step="0.5" inputmode="decimal" value="${st.price}"></div></label>
+   <label class="field"><span>Price per litre</span><div class="inp"><b>${esc(curSym())}</b><input type="number" name="price" min="0" step="0.5" inputmode="decimal" value="${st.price}"></div></label>
    <label class="field"><span>Usual daily quantity</span><div class="inp"><input type="number" name="qty" min="0.25" step="0.25" inputmode="decimal" value="${st.qty}"><em>litres</em></div></label>
-   <div class="field"><span>Currency</span><div class="inp"><input type="text" value="Indian Rupee (₹)" disabled aria-label="Currency"></div></div></div></div>
+   <label class="field"><span>Currency</span><select name="currency">${CURRENCIES.map(([c,n])=>`<option value="${c}" ${st.currency===c?'selected':''}>${esc(n)} (${esc(curSym(c).trim())})</option>`).join('')}</select></label></div></div>
   <div class="sect"><div><h3>Delivery schedule</h3><p class="small muted">Days the milkman normally comes. Other days show as “Off” and are never counted as missed.</p></div>
    <div class="days7">${WD.map((w,i)=>`<label><input type="checkbox" name="sched" value="${i}" ${st.schedule.includes(i)?'checked':''}><span>${w}</span></label>`).join('')}</div></div>
   <div class="sect"><div><h3>Billing</h3><p class="small muted">Bills are calculated monthly from actual deliveries.</p></div><div class="form">
@@ -895,8 +1032,10 @@ function vSetup(){
   <div class="row" style="justify-content:flex-end;border-top:1px solid var(--line);padding-top:18px"><p class="err field" id="serr" role="alert" style="margin-inline-end:auto"></p><button class="btn pri" type="submit">Save settings</button></div>
  </form>
  ${vHousehold()}
+ ${vAccount()}
  <div class="card" style="margin-top:16px"><div class="sect" style="padding:4px 0 0;border:0"><div><h3>Your data</h3><p class="small muted">${S.mode==='sb'?`Synced to ${esc(sbUser&&sbUser.email||'your account')} — the same records appear on the MilkBook iPhone app and any browser you sign in on.`:S.mode==='cloud'?'Saved to your account — it stays after refresh and on every device you open MilkBook from.':'Saved in this browser only — use the same browser each time, and download a backup now and then.'}</p></div>
-  <div class="row">${S.dl||STANDALONE?`<button class="btn" data-act="backup">${ico(I.dl)} Download backup</button>`:''}<label class="btn">${ico(I.plus)} Restore backup<input type="file" accept=".json,application/json" data-act="restore" hidden></label>${S.mode==='sb'?`<button class="btn" data-act="signout">Sign out</button>`:''}<button class="btn danger" data-act="reset">${ico(I.trash)} Erase all data</button></div></div></div>
+  <div class="row">${S.dl||STANDALONE?`<button class="btn" data-act="backup">${ico(I.dl)} Download backup</button>`:''}<label class="btn">${ico(I.plus)} Restore backup<input type="file" accept=".json,application/json" data-act="restore" hidden></label><button class="btn danger" data-act="reset">${ico(I.trash)} Erase all data</button></div></div></div>
+ ${vAbout()}
  </section>`;
 }
 
@@ -933,16 +1072,16 @@ async function exportXlsx(){
  const L=ledger(),{y,m}=S.rep,s=findM(L,y,m),st=S.settings;
  try{await loadScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js')}catch(e){toast('Couldn’t load the Excel tool. Check your connection.');return}
  const wb=XLSX.utils.book_new();
- const sum=[[`MilkBook report — ${mName(y,m)} ${y}`],[`Milkman: ${st.name||'—'}`,st.phone||''],[],['Delivery days',s.delivered],['Missed days',s.missed],['Not updated',s.pending],['Litres received',s.litres],['Opening balance (₹)',s.opening],['Milk cost (₹)',s.cost],['Payments (₹)',s.paid],['Closing balance (₹)',s.closing]];
+ const sum=[[`MilkBook report — ${mName(y,m)} ${y}`],[`Milkman: ${st.name||'—'}`,st.phone||''],[],['Delivery days',s.delivered],['Missed days',s.missed],['Not updated',s.pending],['Litres received',s.litres],['Opening balance (${cur()})',s.opening],['Milk cost (${cur()})',s.cost],['Payments (${cur()})',s.paid],['Closing balance (${cur()})',s.closing]];
  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(sum),'Summary');
- const d=XLSX.utils.aoa_to_sheet([['Date','Day','Status','Litres','Rate (₹/L)','Amount (₹)','Note'],...reportRows(s),[],['Total','','',s.litres,'',s.cost,'']]);d['!cols']=[{wch:12},{wch:6},{wch:16},{wch:8},{wch:10},{wch:11},{wch:30}];
+ const d=XLSX.utils.aoa_to_sheet([['Date','Day','Status','Litres','Rate (${cur()}/L)','Amount (${cur()})','Note'],...reportRows(s),[],['Total','','',s.litres,'',s.cost,'']]);d['!cols']=[{wch:12},{wch:6},{wch:16},{wch:8},{wch:10},{wch:11},{wch:30}];
  XLSX.utils.book_append_sheet(wb,d,'Deliveries');
- XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['Date','Amount (₹)','Method','Note'],...s.pays.map(p=>[p.date,+p.amount,p.method,p.note||''])]),'Payments');
- XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['Month','Delivered','Missed','Litres','Cost (₹)','Paid (₹)','Balance (₹)'],...L.map(o=>[`${mName(o.y,o.m,true)} ${o.y}`,o.delivered,o.missed,o.litres,o.cost,o.paid,o.closing])]),'All months');
+ XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['Date','Amount (${cur()})','Method','Note'],...s.pays.map(p=>[p.date,+p.amount,p.method,p.note||''])]),'Payments');
+ XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['Month','Delivered','Missed','Litres','Cost (${cur()})','Paid (${cur()})','Balance (${cur()})'],...L.map(o=>[`${mName(o.y,o.m,true)} ${o.y}`,o.delivered,o.missed,o.litres,o.cost,o.paid,o.closing])]),'All months');
  await saveFile(`MilkBook-${y}-${pad(m+1)}.xlsx`,XLSX.write(wb,{bookType:'xlsx',type:'array'}));
 }
 async function exportPdf(){
- const L=ledger(),{y,m}=S.rep,s=findM(L,y,m),st=S.settings,R=v=>'Rs. '+r2(v).toLocaleString('en-IN',{maximumFractionDigits:2});
+ const L=ledger(),{y,m}=S.rep,s=findM(L,y,m),st=S.settings,R=v=>(cur()==='INR'?'Rs. ':cur()+' ')+r2(v).toLocaleString(cur()==='INR'?'en-IN':'en',{maximumFractionDigits:2});
  try{await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js')}catch(e){toast('Couldn’t load the PDF tool. Check your connection.');return}
  const doc=new window.jspdf.jsPDF({unit:'pt',format:'a4'}),blue=[29,91,214];
  doc.setFillColor(...blue);doc.rect(0,0,595,84,'F');doc.setTextColor(255);doc.setFont('helvetica','bold');doc.setFontSize(20);doc.text('Milk bill',40,40);
@@ -966,11 +1105,12 @@ function render(){
  if(!S.ready)return;
  const app=document.getElementById('app');ro.disconnect();
  const net=S.netErr?`<div class="banner err"><div><b>Can’t reach your saved records right now.</b> <span class="muted">What you see may be out of date, and changes may not save until you’re back online.</span></div></div>`:'';
- const local=S.mode==='local'?`<div class="banner warn"><div><b>Saving on this device only.</b> <span class="muted">${STANDALONE?'Couldn’t reach the sync service, so records are kept in this browser for now.':'Sign in to Claude to keep your records across devices.'}</span></div></div>`:'';
+ const local=S.mode==='local'?`<div class="banner warn"><div><b>Saving on this device only.</b> <span class="muted">${STANDALONE?'Create a free account to sync with your phone and family.':'Sign in to Claude to keep your records across devices.'}</span></div>${STANDALONE&&sb?'<button class="btn sm pri" data-act="gosignin">Sign in</button>':''}</div>`:'';
  if(S.mode==='auth'){app.innerHTML=vAuth();return}
  app.innerHTML=net+local+({dashboard:vDashboard,calendar:vCalendar,payments:vPayments,reports:vReports,setup:vSetup}[S.view])();
  app.querySelectorAll('[data-chart=daily]').forEach(f=>{ro.observe(f);drawDaily(f)});
  S.pop=null;
+ if(!layer.innerHTML&&(S.mode==='sb'?E.lastOk:S.mode==='local'))onboarding();
 }
 function route(){const h=location.hash.slice(1);const v=VIEWS.some(x=>x[0]===h)?h:'dashboard';if(v!==S.view){S.view=v;window.scrollTo(0,0)}render()}
 window.addEventListener('hashchange',route);
@@ -1003,8 +1143,17 @@ document.addEventListener('click',async e=>{
  else if(a==='hhleave'){if(await confirmBox('Leave this household?','You’ll stop seeing the shared records and start with an empty MilkBook of your own.','Leave',true)){try{const r=await sb.rpc('milkbook_leave');chk(r);await sbSwitch(r.data);toast('You left the household')}catch(e){toast(e.message||'Couldn’t leave.')}}}
  else if(a==='hhremove'){if(await confirmBox('Remove '+(el.dataset.email||'this member')+'?','They will no longer see or change your records.','Remove',true)){try{chk(await sb.rpc('milkbook_remove_member',{member:el.dataset.id}));await sbLoadMembers();render();toast('Member removed')}catch(e){toast(e.message||'Couldn’t remove them.')}}}
  else if(a==='syncinfo')syncInfo();
+ else if(a==='away')awayEditor();
+ else if(a==='sharebill')shareBill();
+ else if(a==='chpass')passwordModal('Change password');
+ else if(a==='chemail')emailModal();
+ else if(a==='delacct')deleteAccountModal();
+ else if(a==='forgot'){S.authMode='reset';render()}
+ else if(a==='apple'){const {error}=await sb.auth.signInWithOAuth({provider:'apple',options:{redirectTo:location.origin+'/'}});if(error)toast(error.message)}
  else if(a==='syncnow'){closeModal();E.retry=0;E.cursor=0;sbFlush();toast('Syncing…')}
- else if(a==='authswitch'){S.authMode=S.authMode==='up'?'in':'up';render()}
+ else if(a==='authswitch'){S.authMode=S.authMode==='in'||!S.authMode?'up':'in';render()}
+ else if(a==='uselocal'){try{localStorage.setItem('milkbook-local','1')}catch(e){}localFallback()}
+ else if(a==='gosignin'){S.mode='auth';S.authMode='in';render()}
  else if(a==='signout'){const n=S.mode==='sb'?pendingCount():0;if(await confirmBox('Sign out?',n?`${n} change${n>1?'s':''} on this device haven’t synced yet and will be lost if you sign out now. Connect to the internet first to keep them.`:'Your records stay safe in your account. Sign in again to see them.',n?'Sign out anyway':'Sign out',!!n)){try{localStorage.removeItem(cacheKey());if(sbUser)localStorage.removeItem('milkbook-hh-'+sbUser.id)}catch(e){}E=freshEngine();try{await sb.auth.signOut()}catch(e){}}}
  else if(a==='reset'){if(await confirmBox('Erase all MilkBook data?','Every delivery, payment and setting will be permanently deleted. Download a backup first if you might need it.','Erase everything',true)){await replaceAll({settings:{...DEF,startDate:iso(now().y,now().m,1)},months:{},payments:[]});toast('All data erased')}}
 });
@@ -1032,27 +1181,36 @@ document.addEventListener('submit',async e=>{
 });
 document.addEventListener('submit',async e=>{
  if(e.target.id!=='authf')return;e.preventDefault();const f=e.target,err=f.querySelector('#aerr'),btn=f.querySelector('button[type=submit]');
- const email=f.email.value.trim(),password=f.password.value;
+ const email=f.email.value.trim(),password=f.password?f.password.value:'';
  if(!/^\S+@\S+\.\S+$/.test(email)){err.textContent='Enter a valid email address.';f.email.focus();return}
- if(password.length<6){err.textContent='Password must be at least 6 characters.';f.password.focus();return}
+ if(S.authMode==='reset'){btn.disabled=true;const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:location.origin+'/'});btn.disabled=false;
+  if(error){err.textContent=/rate|seconds/i.test(error.message)?'Please wait a minute before asking for another link.':error.message;return}
+  S.authMode='in';render();toast('If that email has an account, a reset link is on its way.');return}
+ if(password.length<(S.authMode==='up'?8:6)){err.textContent=S.authMode==='up'?'Use at least 8 characters.':'Password must be at least 6 characters.';f.password.focus();return}
  btn.disabled=true;err.textContent='';
  try{
   if(S.authMode==='up'){
-   const {data,error}=await sb.auth.signUp({email,password});if(error)throw error;
+   const {data,error}=await sb.auth.signUp({email,password,options:{emailRedirectTo:location.origin+'/'}});if(error)throw error;
    if(!data.session){S.authMode='in';render();toast('Account created. Check your email for a confirmation link, then sign in here.');return}
   }else{const {error}=await sb.auth.signInWithPassword({email,password});if(error)throw error}
  }catch(x){err.textContent=/confirm/i.test(x.message||'')?'Please confirm your email first — check your inbox for the link.':/invalid/i.test(x.message||'')?'Email or password is incorrect.':(x.message||'Couldn’t sign in. Check your connection.')}
  btn.disabled=false;
 });
-document.addEventListener('submit',e=>{
+document.addEventListener('submit',async e=>{
  if(e.target.id!=='setf')return;e.preventDefault();const f=e.target,err=f.querySelector('#serr');
  const price=r2(f.price.value),qty=r2(f.qty.value),sched=[...f.querySelectorAll('[name=sched]:checked')].map(c=>+c.value);
  if(!(price>=0)||f.price.value===''){err.textContent='Enter a valid price per litre.';f.price.focus();return}
  if(!(qty>0&&qty<=50)){err.textContent='Daily quantity must be between 0.25 and 50 litres.';f.qty.focus();return}
  if(!sched.length){err.textContent='Pick at least one delivery day.';return}
  if(f.startDate.value&&!parseIso(f.startDate.value)){err.textContent='Choose a valid start date.';return}
- S.settings=clean({...S.settings,name:f.elements['name'].value.trim().slice(0,60),phone:f.phone.value.trim().slice(0,20),price,qty,schedule:sched,dueDay:+f.dueDay.value,startDate:f.startDate.value,autoDeliver:f.querySelector('[name=auto]:checked').value==='1'});
- save('settings');render();toast('Settings saved');
+ const old=S.settings,nw={price,qty,schedule:[...sched].sort()};
+ let next={...old,name:f.elements['name'].value.trim().slice(0,60),phone:f.phone.value.trim().slice(0,20),dueDay:+f.dueDay.value,startDate:f.startDate.value,currency:f.currency.value,autoDeliver:f.querySelector('[name=auto]:checked').value==='1'};
+ const changed=old.price!==price||old.qty!==qty||[...old.schedule].sort().join()!==nw.schedule.join();
+ if(changed&&hasHistory()){const ans=await askFrom();if(!ans)return;
+  if(ans.all)next={...next,...nw,rates:[]};
+  else{let R=old.rates.length?old.rates.slice():[{from:'2000-01-01',price:old.price,qty:old.qty,schedule:old.schedule}];R=R.filter(r=>r.from<ans.from);R.push({from:ans.from,...nw});next={...next,...nw,rates:R}}}
+ else next={...next,...nw};
+ S.settings=clean(next);save('settings');render();toast('Settings saved');
 });
 
 route();initStore();
