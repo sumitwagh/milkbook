@@ -16,8 +16,13 @@ struct AccountSection: View {
         Section {
             if let s = sync.session {
                 LabeledContent("Email", value: s.email)
-                Button("Change email") { sheet = .email }
-                Button("Change password") { sheet = .password }
+                if s.isApple {
+                    Label("Signed in with Apple", systemImage: "apple.logo")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Button("Change email") { sheet = .email }
+                    Button("Change password") { sheet = .password }
+                }
                 Button("Sign out") { confirmSignOut = true }
                 Button("Delete account", role: .destructive) { sheet = .delete }
             }
@@ -155,7 +160,9 @@ struct DeleteAccountSheet: View {
                     Text(shared
                          ? "Your login will be deleted. The shared household records stay with the other members of your household."
                          : "Your login and all your MilkBook records — deliveries, payments and settings — will be permanently deleted.")
-                    Text("This can’t be undone. To keep a copy, export a backup from Settings first.")
+                    Text(sync.session?.isApple == true
+                         ? "This can’t be undone. Apple will ask you to confirm, and MilkBook will stop using your Apple ID."
+                         : "This can’t be undone. To keep a copy, export a backup from Settings first.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Section {
@@ -181,6 +188,20 @@ struct DeleteAccountSheet: View {
     private func delete() async {
         busy = true; error = nil
         do {
+            if sync.session?.isApple == true {
+                // Apple requires revoking Sign in with Apple tokens when the account is deleted.
+                // Apple asks the user to confirm, which gives a fresh code the server exchanges and revokes.
+                do {
+                    let code = try await AppleReauthorizer().authorizationCode()
+                    await sync.revokeApple(code: code)
+                } catch let e as ASAuthorizationError where e.code == .canceled {
+                    busy = false
+                    return
+                } catch {
+                    // Couldn't reach Apple: still delete the account (the user's request comes first).
+                    sync.logError("apple reauth: \(error.localizedDescription)")
+                }
+            }
             try await sync.deleteAccount()
             store.data = SettingsData.fresh()
             store.data.currency = Money.guessCurrency()
@@ -382,132 +403,5 @@ struct AwaySheet: View {
         toaster.show("\(changed.count) day\(changed.count == 1 ? "" : "s") marked not delivered") {
             for (ymd, snap) in changed { Actions.restore(ymd, snap, ctx) }
         }
-    }
-}
-
-// MARK: - First-run welcome
-
-struct OnboardingView: View {
-    @Environment(\.dismiss) private var dismiss
-    @Environment(SettingsStore.self) private var store
-    @AppStorage("milkbook.onboarded") private var onboarded = false
-    @State private var name = ""
-    @State private var priceText = ""
-    @State private var qty: Double = 1
-    @State private var currency = "INR"
-    @State private var showAuth = false
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Image(systemName: "drop.fill")
-                            .font(.system(size: 34))
-                            .foregroundStyle(.white)
-                            .frame(width: 64, height: 64)
-                            .background(Color.brand, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        Text("Welcome to MilkBook").font(.title2.bold())
-                        Text("Every delivery day counts automatically. You only tap the days milk didn’t come, and your monthly bill works itself out.")
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 6)
-                }
-                Section("Your milkman") {
-                    TextField("Name, e.g. Ramesh Dairy", text: $name).textInputAutocapitalization(.words)
-                    HStack {
-                        Text("Price per litre")
-                        Spacer()
-                        Text(Money.symbol(currency)).foregroundStyle(.secondary)
-                        TextField("60", text: $priceText).keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(maxWidth: 90)
-                    }
-                    Stepper(value: $qty, in: 0.25...20, step: 0.25) {
-                        HStack { Text("Litres a day"); Spacer(); Text(litres(qty)).monospacedDigit().foregroundStyle(.secondary) }
-                    }
-                    Picker("Currency", selection: $currency) {
-                        ForEach(Money.choices, id: \.self) { c in Text("\(Money.name(c)) (\(Money.symbol(c)))").tag(c) }
-                    }
-                }
-                Section {
-                    Button { finish() } label: {
-                        HStack { Spacer(); Text("Start tracking").fontWeight(.semibold); Spacer() }
-                    }
-                    Button("I already use MilkBook — sign in") { showAuth = true }
-                        .frame(maxWidth: .infinity)
-                } footer: {
-                    Text("No account needed — records stay on this iPhone. Sign in any time to sync with the website and your family.")
-                }
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .keyboardDoneButton()
-            .interactiveDismissDisabled()
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Skip") { onboarded = true; dismiss() } } }
-            .onAppear {
-                let d = store.data
-                priceText = d.price.formatted(.number.precision(.fractionLength(0...2)).grouping(.never))
-                qty = d.qty
-                currency = d.currency
-            }
-            .sheet(isPresented: $showAuth, onDismiss: {
-                if SyncService.shared.isSignedIn { onboarded = true; dismiss() }
-            }) { AuthSheet() }
-        }
-    }
-
-    private func finish() {
-        var d = store.data
-        d.name = String(name.trimmingCharacters(in: .whitespaces).prefix(60))
-        if let p = Double(priceText.replacingOccurrences(of: ",", with: ".")), p >= 0, p < 100_000 { d.price = round2(p) }
-        d.qty = qty
-        d.currency = currency
-        d.rates = []
-        store.data = d
-        store.save()
-        onboarded = true
-        dismiss()
-    }
-}
-
-// MARK: - Sign in with Apple (enabled by AppConfig.appleSignIn)
-
-struct AppleSignInButton: View {
-    @Environment(SyncService.self) private var sync
-    @Environment(\.colorScheme) private var scheme
-    var onError: (String) -> Void
-    var onSuccess: () -> Void
-    @State private var nonce = ""
-
-    var body: some View {
-        SignInWithAppleButton(.continue) { req in
-            nonce = Self.randomNonce()
-            req.requestedScopes = [.email]
-            req.nonce = Self.sha256(nonce)
-        } onCompletion: { result in
-            switch result {
-            case .success(let auth):
-                guard let cred = auth.credential as? ASAuthorizationAppleIDCredential,
-                      let tokenData = cred.identityToken, let token = String(data: tokenData, encoding: .utf8) else {
-                    onError("Couldn’t sign in with Apple. Try again."); return
-                }
-                Task {
-                    do { try await sync.signInWithApple(idToken: token, nonce: nonce); onSuccess() }
-                    catch { onError(error.localizedDescription) }
-                }
-            case .failure(let e):
-                if (e as? ASAuthorizationError)?.code != .canceled { onError("Couldn’t sign in with Apple. Try again.") }
-            }
-        }
-        .signInWithAppleButtonStyle(scheme == .dark ? .white : .black)
-        .frame(height: 48)
-    }
-
-    static func randomNonce(_ length: Int = 32) -> String {
-        let chars = Array("0123456789ABCDEFGHIJKLMNOPQRSTUVXYZabcdefghijklmnopqrstuvwxyz-._")
-        var gen = SystemRandomNumberGenerator()
-        return String((0..<length).map { _ in chars[Int(gen.next() % UInt64(chars.count))] })
-    }
-
-    static func sha256(_ s: String) -> String {
-        SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 }

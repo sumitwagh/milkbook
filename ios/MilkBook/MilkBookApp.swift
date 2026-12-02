@@ -67,7 +67,7 @@ struct RootView: View {
                 if !store.data.name.isEmpty || sync.isSignedIn { onboarded = true } else { showOnboarding = true }
             }
         }
-        .sheet(isPresented: $showOnboarding) { OnboardingView() }
+        .fullScreenCover(isPresented: $showOnboarding) { OnboardingFlow() }
         .onChange(of: tab) { hideKeyboard() }
         .onChange(of: phase) {
             if phase == .active { SyncService.shared.appBecameActive() }

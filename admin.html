@@ -18,7 +18,7 @@ header b{font-size:18px;display:flex;align-items:center;gap:10px}header img{widt
 h2{font-size:16px;margin:0 0 12px}.muted{color:var(--muted)}.small{font-size:13px}
 input{font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);min-height:44px;width:100%}
 button{font:inherit;font-weight:600;padding:9px 16px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer;min-height:40px}
-button.pri{background:var(--brand);border-color:var(--brand);color:#fff}button.danger{color:var(--r)}button:disabled{opacity:.5}
+button.pri{background:var(--brand);border-color:var(--brand);color:#fff}button.apple{width:100%;background:light-dark(#000,#fff);color:light-dark(#fff,#000);border:0;min-height:46px}button.danger{color:var(--r)}button:disabled{opacity:.5}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 table{border-collapse:collapse;width:100%;font-size:13.5px}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--muted);font-weight:600}
 .scroll{overflow-x:auto}.err{color:var(--r);min-height:1.2em}
@@ -37,16 +37,24 @@ const SB_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZ
 const app=document.getElementById('app');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const when=t=>t?new Date(t).toLocaleString('en-IN',{day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'}):'—';
-const sb=supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,storageKey:'milkbook-admin-auth'}});
+const sb=supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,storageKey:'milkbook-admin-auth',detectSessionInUrl:true}});
 const head=email=>`<header><b><img src="/icon-192.png" alt="">MilkBook Admin</b><div class="row"><span class="small muted">${esc(email)}</span><button id="out">Sign out</button></div></header>`;
 
-function login(msg){
- app.innerHTML=`<form class="login card" id="lf"><h2>MilkBook Admin</h2><p class="small muted">Sign in with an admin account.</p>
+let apple=false;
+fetch(SB_URL+'/auth/v1/settings',{headers:{apikey:SB_KEY}}).then(r=>r.json()).then(j=>{apple=!!(j&&j.external&&j.external.apple);const b=document.getElementById('apl');if(b)b.hidden=!apple}).catch(()=>{});
+function login(msg,ok){
+ app.innerHTML=`<form class="login card" id="lf"><h2>MilkBook Admin</h2><p class="small muted">Sign in with your MilkBook account. Only accounts listed as admins can see the dashboard.</p>
+  <button type="button" id="apl" class="apple" ${apple?'':'hidden'}>Continue with Apple</button>
   <input type="email" name="e" placeholder="Email" autocomplete="email" required><input type="password" name="p" placeholder="Password" autocomplete="current-password" required>
-  <p class="err small">${esc(msg||'')}</p><button class="pri" style="width:100%">Sign in</button></form>`;
- document.getElementById('lf').onsubmit=async e=>{e.preventDefault();const f=e.target;f.querySelector('button').disabled=true;
+  <p class="err small">${esc(msg||'')}</p>${ok?`<p class="small" style="color:var(--g)">${esc(ok)}</p>`:''}<button class="pri" style="width:100%">Sign in</button>
+  <button type="button" id="fp" style="width:100%;border:0;background:none;color:var(--brand)">Forgot password?</button></form>`;
+ const f=document.getElementById('lf');
+ f.onsubmit=async e=>{e.preventDefault();f.querySelector('button.pri').disabled=true;
   const {error}=await sb.auth.signInWithPassword({email:f.e.value.trim(),password:f.p.value});
   if(error){login(/invalid/i.test(error.message)?'Email or password is incorrect.':error.message);return}start()};
+ document.getElementById('fp').onclick=async()=>{const em=f.e.value.trim();if(!/^\S+@\S+\.\S+$/.test(em)){login('Enter your email first, then tap “Forgot password?”.');return}
+  const {error}=await sb.auth.resetPasswordForEmail(em,{redirectTo:location.origin+'/'});login(error?error.message:'',error?'':'If that email has an account, a reset link is on its way. Set the new password on the MilkBook site, then come back here.')};
+ document.getElementById('apl').onclick=async()=>{const {error}=await sb.auth.signInWithOAuth({provider:'apple',options:{redirectTo:location.origin+'/admin'}});if(error)login(error.message)};
 }
 async function start(){
  const {data:{session}}=await sb.auth.getSession();if(!session)return login();
@@ -62,8 +70,17 @@ async function start(){
  <div class="card"><h2>New users, last 30 days</h2><div class="chart" role="img" aria-label="New users per day">${o.signups_by_day.map(x=>`<i style="height:${x.n/mx*100}%" title="${esc(x.day)}: ${x.n}"></i>`).join('')}</div></div>
  <div class="card"><h2>Find a user</h2><p class="small muted">Use this to answer a support request. Shows account details and record counts.</p>
   <form id="ff" class="row"><input name="q" placeholder="At least 3 letters of their email" style="flex:1;min-width:220px"><button class="pri">Search</button></form><div id="res" style="margin-top:12px"></div></div>
+ <div class="card"><h2>Admins</h2><p class="small muted">People who can open this dashboard. They must have a MilkBook account first.</p>
+  <div id="adm"></div>
+  <form id="af" class="row" style="margin-top:12px"><input name="e" type="email" placeholder="Email of an existing account" style="flex:1;min-width:220px"><button>Add admin</button></form><p class="err small" id="aerr"></p></div>
  <div class="card"><h2>Recent app errors</h2>${o.recent_errors.length?`<div class="scroll"><table><tr><th>When</th><th>App</th><th>Message</th></tr>${o.recent_errors.map(e=>`<tr><td>${when(e.at)}</td><td>${esc(e.platform)} ${esc(e.version)}</td><td>${esc(e.message)}</td></tr>`).join('')}</table></div>`:'<p class="muted">No errors reported.</p>'}</div>`;
  bindOut();
+ const drawAdmins=list=>{document.getElementById('adm').innerHTML=`<div class="scroll"><table><tr><th>Email</th><th>Admin since</th><th></th></tr>${list.map(a=>`<tr><td>${esc(a.email)}${a.is_me?' <span class="small muted">(you)</span>':''}</td><td>${when(a.added_at)}</td><td>${list.length>1?`<button class="danger" data-rm="${esc(a.user_id)}" data-email="${esc(a.email)}">Remove</button>`:''}</td></tr>`).join('')}</table></div>`;
+  document.querySelectorAll('[data-rm]').forEach(b=>b.onclick=async()=>{if(!confirm(`Remove ${b.dataset.email} as an admin?`))return;const r=await sb.rpc('milkbook_admin_remove',{target:b.dataset.rm});if(r.error){document.getElementById('aerr').textContent=r.error.message;return}if(b.dataset.rm===session.user.id){start();return}drawAdmins(r.data)})};
+ sb.rpc('milkbook_admin_list').then(r=>{if(!r.error)drawAdmins(r.data)});
+ document.getElementById('af').onsubmit=async e=>{e.preventDefault();const em=e.target.e.value.trim(),err=document.getElementById('aerr');err.textContent='';
+  if(!/^\S+@\S+\.\S+$/.test(em)){err.textContent='Enter a valid email.';return}
+  const r=await sb.rpc('milkbook_admin_add',{user_email:em});if(r.error){err.textContent=r.error.message;return}e.target.reset();drawAdmins(r.data)};
  document.getElementById('ff').onsubmit=async e=>{e.preventDefault();const q=e.target.q.value.trim(),out=document.getElementById('res');
   if(q.length<3){out.innerHTML='<p class="err small">Type at least 3 letters.</p>';return}
   const r=await sb.rpc('milkbook_admin_find',{email_query:q});if(r.error){out.innerHTML=`<p class="err small">${esc(r.error.message)}</p>`;return}

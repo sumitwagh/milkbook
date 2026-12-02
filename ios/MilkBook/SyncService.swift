@@ -4,6 +4,7 @@ import Security
 import Observation
 import SwiftUI
 import Network
+@preconcurrency import AuthenticationServices
 
 enum AppConfig {
     static let website = "https://milkbook-tau.vercel.app"
@@ -12,9 +13,10 @@ enum AppConfig {
     static let termsURL = URL(string: "\(website)/terms")!
     static let supportURL = URL(string: "\(website)/support")!
     static let supportEmail = "hello@sumitwagh.com"
-    /// Turn on after enrolling in the Apple Developer Program: add the "Sign in with Apple" capability in Xcode
-    /// and enable the Apple provider in Supabase (Authentication → Providers → Apple, Client ID = bundle ID).
-    static let appleSignIn = false
+    /// Sign in with Apple is offered when this is on AND the Apple provider is switched on in Supabase
+    /// (checked live, so the button appears by itself once the server is set up). Before switching the provider on,
+    /// add the "Sign in with Apple" capability in Xcode (Signing & Capabilities) — it needs a paid developer account.
+    static let appleSignIn = true
     static var version: String {
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
         let b = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
@@ -35,6 +37,9 @@ struct AuthSession: Codable, Equatable {
     var expiresAt: Date
     var userId: String
     var email: String
+    /// How the account signs in: "email" or "apple".
+    var provider: String?
+    var isApple: Bool { provider == "apple" }
 }
 
 enum SyncError: LocalizedError {
@@ -558,10 +563,71 @@ final class SyncService {
     }
 
     /// Sign in with Apple: exchanges Apple's identity token for a MilkBook session.
-    func signInWithApple(idToken: String, nonce: String) async throws {
-        let data = try await auth("token?grant_type=id_token", ["provider": "apple", "id_token": idToken, "nonce": nonce])
-        guard let s = Self.parseSession(data) else { throw SyncError.message("Couldn’t sign in with Apple. Try again.") }
+    func signInWithApple(idToken: String, nonce: String, appleUserID: String) async throws {
+        let data: Data
+        do {
+            data = try await auth("token?grant_type=id_token", ["provider": "apple", "id_token": idToken, "nonce": nonce])
+        } catch SyncError.message(let m) {
+            if m.localizedCaseInsensitiveContains("provider") && m.localizedCaseInsensitiveContains("not enabled") {
+                throw SyncError.message("Sign in with Apple isn’t switched on for MilkBook yet. Please use your email for now.")
+            }
+            throw SyncError.message(m)
+        }
+        guard var s = Self.parseSession(data) else { throw SyncError.message("Couldn’t sign in with Apple. Try again.") }
+        if s.provider == nil { s.provider = "apple" }
+        defaults.set(appleUserID, forKey: "auth.appleUserID")
         start(s)
+    }
+
+    /// Whether the server has Sign in with Apple switched on (Supabase → Authentication → Providers → Apple).
+    var appleEnabledOnServer = false
+    var signInWithAppleAvailable: Bool { AppConfig.appleSignIn && appleEnabledOnServer }
+
+    /// Reads which sign-in methods are switched on, from the public auth settings.
+    func loadAuthSettings() async {
+        guard let url = URL(string: "\(SupabaseConfig.url)/auth/v1/settings") else { return }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 10
+        req.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        guard let (data, _) = try? await URLSession.shared.data(for: req),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let ext = obj["external"] as? [String: Any] else { return }
+        let on = (ext["apple"] as? Bool) ?? false
+        if on != appleEnabledOnServer { appleEnabledOnServer = on }
+    }
+
+    /// Apple asks apps to sign the user out when they stop using Sign in with Apple for MilkBook
+    /// (Settings → Apple ID → Sign in with Apple), so this is checked whenever the app opens.
+    func checkAppleCredential() {
+        guard let s = session, s.isApple, let id = defaults.string(forKey: "auth.appleUserID") else { return }
+        ASAuthorizationAppleIDProvider().getCredentialState(forUserID: id) { state, _ in
+            guard state == .revoked || state == .notFound else { return }
+            Task { @MainActor in
+                SyncService.shared.signOut()
+                SyncService.shared.notice = "Sign in with Apple was turned off for MilkBook, so you’ve been signed out."
+                SyncService.shared.noticeSeq += 1
+            }
+        }
+    }
+
+    /// Revokes this user's Sign in with Apple tokens (required by Apple before deleting the account).
+    /// `code` is a fresh authorization code from re-authenticating with Apple. Best effort: returns whether it worked.
+    @discardableResult
+    func revokeApple(code: String) async -> Bool {
+        guard let token = try? await validToken(),
+              let url = URL(string: "\(SupabaseConfig.url)/functions/v1/milkbook-apple-revoke") else { return false }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 20
+        req.setValue(SupabaseConfig.anonKey, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["code": code, "client_id": Bundle.main.bundleIdentifier ?? ""])
+        guard let (data, _) = try? await URLSession.shared.data(for: req),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        let ok = (obj["revoked"] as? Bool) ?? false
+        if !ok { logError("apple revoke: \(obj["error"] as? String ?? "failed")") }
+        return ok
     }
 
     private func updateUser(_ body: [String: String], query: String) async throws -> Data {
@@ -632,6 +698,7 @@ final class SyncService {
     // MARK: - App lifecycle
 
     func appBecameActive() {
+        checkAppleCredential()
         guard isSignedIn else { return }
         Task { await sync(full: true) }
     }
@@ -710,9 +777,10 @@ final class SyncService {
               let user = obj["user"] as? [String: Any],
               let id = user["id"] as? String else { return nil }
         let expiresIn = (obj["expires_in"] as? NSNumber)?.doubleValue ?? 3600
+        let provider = (user["app_metadata"] as? [String: Any])?["provider"] as? String
         return AuthSession(accessToken: access, refreshToken: refresh,
                            expiresAt: Date().addingTimeInterval(expiresIn),
-                           userId: id, email: user["email"] as? String ?? "")
+                           userId: id, email: user["email"] as? String ?? "", provider: provider)
     }
 
     static func errorText(_ data: Data) -> String? {
@@ -783,6 +851,7 @@ final class SyncService {
         members = []
         saveHousehold()
         Keychain.delete()
+        defaults.removeObject(forKey: "auth.appleUserID")
         if !clearData {
             // Session expired: keep queued changes so nothing is lost; they go out after signing in again.
             needsInitialMerge = true
@@ -934,149 +1003,6 @@ enum Keychain {
 
     static func delete() {
         SecItemDelete(base as CFDictionary)
-    }
-}
-
-// MARK: - Sign-in screen
-
-struct AuthSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @Environment(SyncService.self) private var sync
-    @State private var creating = false
-    @State private var email = ""
-    @State private var password = ""
-    @State private var busy = false
-    @State private var error: String?
-    @State private var info: String?
-    @FocusState private var focus: Field?
-
-    private enum Field { case email, password }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                if AppConfig.appleSignIn {
-                    Section {
-                        AppleSignInButton(onError: { error = $0 }, onSuccess: { dismiss() })
-                            .listRowInsets(EdgeInsets())
-                    } footer: {
-                        Text("Or use your email below.")
-                    }
-                }
-                Section {
-                    TextField("Email", text: $email)
-                        .keyboardType(.emailAddress)
-                        .textContentType(.emailAddress)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .focused($focus, equals: .email)
-                        .submitLabel(.next)
-                        .onSubmit { focus = .password }
-                    SecureField("Password", text: $password)
-                        .textContentType(creating ? .newPassword : .password)
-                        .focused($focus, equals: .password)
-                        .submitLabel(.go)
-                        .onSubmit { Task { await submit() } }
-                    if creating {
-                        Text("At least 8 characters.").font(.caption).foregroundStyle(.secondary)
-                    }
-                } header: {
-                    Text(creating ? "Create your account" : "Sign in")
-                } footer: {
-                    Text("Use the same account as the MilkBook website. Your deliveries and payments then stay in sync on both.")
-                }
-                if let error {
-                    Section { Text(error).foregroundStyle(Color.missRed) }
-                }
-                if let info {
-                    Section { Text(info).foregroundStyle(Color.okGreen) }
-                }
-                Section {
-                    Button {
-                        Task { await submit() }
-                    } label: {
-                        HStack {
-                            Spacer()
-                            if busy { ProgressView() } else { Text(creating ? "Create account" : "Sign in").fontWeight(.semibold) }
-                            Spacer()
-                        }
-                    }
-                    .disabled(busy)
-                    if !creating {
-                        Button("Forgot password?") { Task { await resetPassword() } }
-                            .frame(maxWidth: .infinity)
-                            .disabled(busy)
-                    }
-                    Button(creating ? "I already have an account" : "New here? Create an account") {
-                        creating.toggle()
-                        error = nil
-                    }
-                    .frame(maxWidth: .infinity)
-                } footer: {
-                    Text(LocalizedStringKey(creating
-                         ? "By creating an account you agree to the [Terms of Use](\(AppConfig.termsURL.absoluteString)) and [Privacy Policy](\(AppConfig.privacyURL.absoluteString))."
-                         : "[Privacy Policy](\(AppConfig.privacyURL.absoluteString)) · [Terms of Use](\(AppConfig.termsURL.absoluteString))"))
-                    .frame(maxWidth: .infinity)
-                    .multilineTextAlignment(.center)
-                    .padding(.top, 6)
-                }
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("Sync")
-            .navigationBarTitleDisplayMode(.inline)
-            .onAppear { focus = .email }
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-            }
-        }
-    }
-
-    private func resetPassword() async {
-        focus = nil
-        let e = email.trimmingCharacters(in: .whitespaces)
-        guard e.contains("@"), e.contains(".") else { error = "Enter your email above, then tap “Forgot password?”."; focus = .email; return }
-        busy = true; error = nil; info = nil
-        do {
-            try await sync.requestPasswordReset(email: e)
-            info = "If that email has an account, we’ve sent a link to set a new password."
-        } catch is URLError {
-            error = "No internet connection."
-        } catch {
-            let m = error.localizedDescription
-            self.error = m.localizedCaseInsensitiveContains("second") ? "Please wait a minute before asking for another link." : m
-        }
-        busy = false
-    }
-
-    private func submit() async {
-        focus = nil
-        let e = email.trimmingCharacters(in: .whitespaces)
-        guard e.contains("@"), e.contains(".") else { error = "Enter a valid email address."; return }
-        guard password.count >= (creating ? 8 : 6) else {
-            error = creating ? "Use at least 8 characters." : "Password must be at least 6 characters."; return
-        }
-        busy = true
-        error = nil
-        info = nil
-        do {
-            if creating {
-                let signedIn = try await sync.signUp(email: e, password: password)
-                if signedIn {
-                    dismiss()
-                } else {
-                    creating = false
-                    info = "Account created. Open the confirmation link we emailed you, then sign in here."
-                }
-            } else {
-                try await sync.signIn(email: e, password: password)
-                dismiss()
-            }
-        } catch is URLError {
-            error = "No internet connection."
-        } catch {
-            self.error = error.localizedDescription
-        }
-        busy = false
     }
 }
 
