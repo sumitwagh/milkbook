@@ -49,7 +49,7 @@ enum Actions {
     }
 
     static func markDelivered(_ ymd: YMD, _ ctx: ModelContext) {
-        let s = SettingsStore.shared.data
+        let s = SettingsStore.shared.data.rate(for: ymd)
         let e = fetch(ymd.key, ctx)
         let keep = e?.status == "d"
         set(ymd, EntrySnap(status: "d", qty: keep ? (e?.qty ?? s.qty) : s.qty, price: keep ? (e?.price ?? s.price) : s.price,

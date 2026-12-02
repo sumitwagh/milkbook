@@ -5,6 +5,9 @@ A simple milk delivery tracker and billing app for a daily milkman.
 - Every scheduled delivery day is counted as delivered automatically — just mark the days milk didn't come.
 - Monthly bill, payments (Cash / UPI / Bank Transfer, partial and advance), running balance.
 - Calendar view, monthly reports, PDF and Excel export, backup and restore.
+- Price, quantity and delivery-day changes take effect from a chosen date, so past bills never change.
+- Away mode (mark a date range), share the bill on WhatsApp, any currency, household sharing.
+- Works without an account; optional account for sync, with password reset, change email and in-app account deletion.
 
 ## Sync
 
@@ -21,4 +24,7 @@ The website and the iPhone/iPad/Mac app share one Supabase database (`supabase/s
 
 - `index.html` — the web app, a single static page (no build step)
 - `ios/` — native SwiftUI iPhone app (open `ios/MilkBook.xcodeproj` in Xcode)
-- `supabase/schema.sql` — database tables and security policies
+- `privacy.html`, `terms.html`, `support.html` — legal and help pages (served at `/privacy`, `/terms`, `/support`)
+- `admin.html` — privacy-first admin dashboard at `/admin` (totals and account metadata only; admins listed in `milkbook_admins`)
+- `supabase/schema.sql` — the complete database: tables, security policies, sync, accounts and admin functions
+- `docs/APP_STORE.md` — App Store launch kit: remaining steps, listing text, App Privacy answers, review notes

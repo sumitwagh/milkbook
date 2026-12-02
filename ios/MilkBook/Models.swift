@@ -110,10 +110,56 @@ struct YM: Hashable, Comparable, Identifiable {
 
 // MARK: - Formatting
 
+/// Currency used for every amount in the app (set from Settings).
+enum Money {
+    nonisolated(unsafe) static var code = "INR"
+
+    static let choices: [String] = ["INR", "USD", "EUR", "GBP", "AED", "SAR", "QAR", "KWD", "OMR", "BHD", "NPR", "BDT", "PKR",
+                                    "LKR", "SGD", "MYR", "IDR", "THB", "PHP", "JPY", "AUD", "NZD", "CAD", "CHF", "KES", "NGN",
+                                    "ZAR", "EGP", "TRY", "BRL", "MXN"]
+
+    nonisolated(unsafe) private static var symbols: [String: String] = [:]
+
+    static func symbol(_ c: String = code) -> String {
+        if let s = symbols[c] { return s }
+        let f = NumberFormatter()
+        f.numberStyle = .currency
+        f.currencyCode = c
+        f.locale = Locale(identifier: c == "INR" ? "en_IN" : "en_US")
+        let s = f.currencySymbol ?? c
+        // Prefer short local symbols ("$" not "US$") where they are unambiguous for the user.
+        let short: [String: String] = ["USD": "$", "AUD": "$", "CAD": "$", "NZD": "$", "SGD": "$", "MXN": "$", "BRL": "R$"]
+        let out = short[c] ?? s
+        symbols[c] = out
+        return out
+    }
+
+    static func name(_ c: String) -> String {
+        Locale.current.localizedString(forCurrencyCode: c) ?? c
+    }
+
+    static var sfSymbol: String {
+        switch code {
+        case "INR": return "indianrupeesign"
+        case "USD", "AUD", "CAD", "NZD", "SGD", "MXN": return "dollarsign"
+        case "EUR": return "eurosign"
+        case "GBP": return "sterlingsign"
+        case "JPY": return "yensign"
+        default: return "banknote"
+        }
+    }
+
+    static func guessCurrency() -> String {
+        let c = Locale.current.currency?.identifier ?? "INR"
+        return choices.contains(c) ? c : "INR"
+    }
+}
+
 func rupees(_ v: Double) -> String {
     let r = (v * 100).rounded() / 100
-    let s = abs(r).formatted(.number.precision(.fractionLength(0...2)).locale(Locale(identifier: "en_IN")))
-    return (r < 0 ? "−" : "") + "₹" + s
+    let loc = Locale(identifier: Money.code == "INR" ? "en_IN" : "en_US")
+    let s = abs(r).formatted(.number.precision(.fractionLength(0...2)).locale(loc))
+    return (r < 0 ? "−" : "") + Money.symbol() + s
 }
 
 func litres(_ q: Double) -> String {

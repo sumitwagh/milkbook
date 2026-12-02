@@ -29,6 +29,9 @@ struct RootView: View {
     @Environment(\.scenePhase) private var phase
     @Environment(SyncService.self) private var sync
     @Environment(Toaster.self) private var toaster
+    @Environment(SettingsStore.self) private var store
+    @AppStorage("milkbook.onboarded") private var onboarded = false
+    @State private var showOnboarding = false
 
     var body: some View {
         TabView(selection: $tab) {
@@ -39,7 +42,7 @@ struct RootView: View {
                 .tabItem { Label("Calendar", systemImage: "calendar") }
                 .tag(AppTab.calendar)
             PaymentsView()
-                .tabItem { Label("Payments", systemImage: "indianrupeesign.circle") }
+                .tabItem { Label("Payments", systemImage: Money.sfSymbol + ".circle") }
                 .tag(AppTab.payments)
             ReportsView()
                 .tabItem { Label("Reports", systemImage: "chart.bar.xaxis") }
@@ -58,6 +61,13 @@ struct RootView: View {
                 await SyncService.shared.sync()
             }
         }
+        .onAppear {
+            // First launch only: existing users (a milkman name set, or signed in) skip the welcome.
+            if !onboarded {
+                if !store.data.name.isEmpty || sync.isSignedIn { onboarded = true } else { showOnboarding = true }
+            }
+        }
+        .sheet(isPresented: $showOnboarding) { OnboardingView() }
         .onChange(of: tab) { hideKeyboard() }
         .onChange(of: phase) {
             if phase == .active { SyncService.shared.appBecameActive() }

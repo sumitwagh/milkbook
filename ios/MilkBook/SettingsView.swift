@@ -11,15 +11,12 @@ struct SettingsView: View {
     @State private var pendingRestore: BackupFile?
     @State private var confirmErase = false
     @State private var showAuth = false
-    @State private var confirmSignOut = false
-    @State private var priceText = ""
+    @State private var showRates = false
     @FocusState private var focus: Field?
 
-    private enum Field { case name, phone, price }
+    private enum Field { case name, phone }
     @Environment(SyncService.self) private var sync
 
-    private let weekdays = ["S", "M", "T", "W", "T", "F", "S"]
-    private let weekdayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 
     var body: some View {
         @Bindable var store = store
@@ -27,7 +24,7 @@ struct SettingsView: View {
             Form {
                 Section {
                     if let s = sync.session {
-                        LabeledContent("Account", value: s.email)
+                        LabeledContent("Signed in as", value: s.email)
                         HStack {
                             Label(sync.statusText, systemImage: syncIcon)
                                 .font(.footnote)
@@ -39,7 +36,6 @@ struct SettingsView: View {
                                 .buttonStyle(.borderless)
                                 .disabled(sync.state == .syncing)
                         }
-                        Button("Sign out", role: .destructive) { confirmSignOut = true }
                     } else {
                         Button {
                             showAuth = true
@@ -58,6 +54,7 @@ struct SettingsView: View {
 
                 if sync.isSignedIn {
                     HouseholdSection()
+                    AccountSection()
                 }
 
                 Section("Milkman") {
@@ -87,58 +84,28 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    HStack {
-                        Text("Price per litre")
-                        Spacer()
-                        Text("₹").foregroundStyle(.secondary)
-                        TextField("60", text: $priceText)
-                            .keyboardType(.decimalPad)
-                            .multilineTextAlignment(.trailing)
-                            .focused($focus, equals: .price)
-                            .frame(maxWidth: 90)
-                            .onChange(of: priceText) {
-                                if let v = Double(priceText.replacingOccurrences(of: ",", with: ".")), v >= 0, v < 100_000 {
-                                    store.data.price = round2(v)
-                                }
+                    Button { showRates = true } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text("\(rupees(store.data.price)) per litre · \(litres(store.data.qty)) a day")
+                                    .foregroundStyle(.primary)
+                                Spacer()
+                                Text("Change").fontWeight(.semibold)
                             }
-                    }
-                    Stepper(value: $store.data.qty, in: 0.25...20, step: 0.25) {
-                        HStack {
-                            Text("Usual daily quantity")
-                            Spacer()
-                            Text(litres(store.data.qty)).monospacedDigit().foregroundStyle(.secondary)
+                            Text(scheduleText).font(.caption).foregroundStyle(.secondary)
                         }
                     }
-                    LabeledContent("Currency", value: "Indian Rupee (₹)")
-                } header: {
-                    Text("Milk & price")
-                } footer: {
-                    Text("Price changes apply to new entries only — past records keep the price they were saved with.")
-                }
-
-                Section {
-                    HStack(spacing: 6) {
-                        ForEach(0..<7, id: \.self) { i in
-                            let on = store.data.schedule.contains(i)
-                            Button {
-                                toggleDay(i)
-                            } label: {
-                                Text(weekdays[i])
-                                    .font(.subheadline.weight(.bold))
-                                    .frame(maxWidth: .infinity, minHeight: 40)
-                                    .foregroundStyle(on ? Color.white : Color.secondary)
-                                    .background(on ? Color.brand : Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(weekdayNames[i])
-                            .accessibilityAddTraits(on ? .isSelected : [])
-                        }
+                    Picker("Currency", selection: $store.data.currency) {
+                        ForEach(Money.choices, id: \.self) { c in Text("\(Money.name(c)) (\(Money.symbol(c)))").tag(c) }
                     }
-                    .padding(.vertical, 4)
                 } header: {
-                    Text("Delivery days")
+                    Text("Milk, price & delivery days")
                 } footer: {
-                    Text("Other days show as “Off” and are never counted or billed.")
+                    if let up = store.data.upcomingRate, let d = YMD(key: up.from) {
+                        Text("Scheduled change: \(rupees(up.price)) per litre · \(litres(up.qty)) from \(d.date.formatted(date: .long, time: .omitted)).")
+                    } else {
+                        Text("When you change the price, quantity or days, you choose the date it starts — earlier bills never change.")
+                    }
                 }
 
                 Section {
@@ -188,20 +155,14 @@ struct SettingsView: View {
                 } footer: {
                     Text("Records are saved on this iPhone\(sync.isSignedIn ? " and synced to your account" : ""). Backups use the same file format as the MilkBook web app, so you can move records between them.")
                 }
+
+                AboutSection()
             }
             .scrollDismissesKeyboard(.interactively)
             .keyboardDoneButton()
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
-            .onAppear { priceText = plain(store.data.price) }
             .onDisappear { focus = nil }
-            .onChange(of: focus) { old, _ in
-                // Tidy the price field when leaving it (empty or invalid text goes back to the saved price).
-                if old == .price { priceText = plain(store.data.price) }
-            }
-            .onChange(of: store.data.price) {
-                if focus != .price { priceText = plain(store.data.price) }
-            }
             .onChange(of: store.data) { old, new in
                 store.save()
                 if old.reminderOn != new.reminderOn || old.reminderMinutes != new.reminderMinutes || old.autoDeliver != new.autoDeliver {
@@ -210,13 +171,7 @@ struct SettingsView: View {
             }
             .sheet(item: $share) { ShareSheet(items: [$0.url]).ignoresSafeArea() }
             .sheet(isPresented: $showAuth) { AuthSheet() }
-            .confirmationDialog("Sign out of sync?", isPresented: $confirmSignOut, titleVisibility: .visible) {
-                Button(sync.pendingCount > 0 ? "Sign out anyway" : "Sign out", role: .destructive) { sync.signOut() }
-            } message: {
-                Text(sync.pendingCount > 0
-                     ? "\(sync.pendingCount) change\(sync.pendingCount == 1 ? "" : "s") on this device haven’t synced yet and will be lost. Connect to the internet first to keep them."
-                     : "Your records stay safe in your account and are removed from this device. Sign in again to see them.")
-            }
+            .sheet(isPresented: $showRates) { RateEditorSheet() }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
                 switch result {
                 case .success(let url):
@@ -292,20 +247,10 @@ struct SettingsView: View {
         )
     }
 
-    private func plain(_ v: Double) -> String {
-        v.formatted(.number.precision(.fractionLength(0...2)).grouping(.never))
-    }
-
-    private func toggleDay(_ i: Int) {
-        focus = nil
-        var s = store.data.schedule
-        if let idx = s.firstIndex(of: i) {
-            guard s.count > 1 else { toaster.show("Keep at least one delivery day."); return }
-            s.remove(at: idx)
-        } else {
-            s.append(i)
-            s.sort()
-        }
-        store.data.schedule = s
+    private var scheduleText: String {
+        let s = store.data.schedule.sorted()
+        if s.count == 7 { return "Every day" }
+        let names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        return s.map { names[$0] }.joined(separator: ", ")
     }
 }

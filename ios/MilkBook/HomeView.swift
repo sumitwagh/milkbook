@@ -112,12 +112,12 @@ struct HomeView: View {
                             change(ti.ymd, "Today marked not delivered") { Actions.markMissed(ti.ymd, ctx) }
                         }
                     }
-                    BigButton(title: "Change quantity", sub: "\(litres(ti.qty > 0 ? ti.qty : s.qty)) today", primary: false) {
+                    BigButton(title: "Change quantity", sub: "\(litres(ti.qty > 0 ? ti.qty : s.rate(for: .today).qty)) today", primary: false) {
                         editing = EditTarget(ymd: ti.ymd)
                     }
                 } else {
                     BigButton(title: ti.status.isDelivered ? "✓ Delivered" : "Milk delivered",
-                              sub: "\(litres(ti.status.isDelivered ? ti.qty : s.qty)) · \(rupees(ti.status.isDelivered ? ti.cost : s.qty * s.price))",
+                              sub: "\(litres(ti.status.isDelivered ? ti.qty : s.rate(for: .today).qty)) · \(rupees(ti.status.isDelivered ? ti.cost : s.rate(for: .today).qty * s.rate(for: .today).price))",
                               primary: true) {
                         if ti.status.isDelivered {
                             change(ti.ymd, "Today’s entry cleared") { Actions.clearStatus(ti.ymd, ctx) }
@@ -239,7 +239,7 @@ struct HomeView: View {
                      icon: "drop.fill", tint: .specialBlue)
             StatCard(title: "Missed", value: "\(m.missed)", sub: m.missed > 0 ? "Not billed" : "No missed deliveries",
                      icon: "xmark", tint: .missRed)
-            StatCard(title: "Milk cost", value: rupees(m.cost), sub: m.ym.title, icon: "indianrupeesign", tint: .brand)
+            StatCard(title: "Milk cost", value: rupees(m.cost), sub: m.ym.title, icon: Money.sfSymbol, tint: .brand)
             StatCard(title: "Paid", value: rupees(m.paid),
                      sub: "\(m.payments.count) payment\(m.payments.count == 1 ? "" : "s") this month",
                      icon: "wallet.pass", tint: .okGreen)

@@ -9,6 +9,7 @@ struct ReportsView: View {
     @State private var selected: YM = .current
     @State private var share: ShareItem?
     @State private var editing: EditTarget?
+    @State private var billText: String?
 
     var body: some View {
         let book = Book(entries: entries, payments: payments, settings: store.data)
@@ -49,7 +50,7 @@ struct ReportsView: View {
                                  icon: "checkmark", tint: .okGreen)
                         StatCard(title: "Missed days", value: "\(m.missed)", sub: "Excluded from bill", icon: "xmark", tint: .missRed)
                         StatCard(title: "Litres", value: litres(m.litres), sub: m.ym.title, icon: "drop.fill", tint: .specialBlue)
-                        StatCard(title: "Milk cost", value: rupees(m.cost), sub: "This month only", icon: "indianrupeesign", tint: .brand)
+                        StatCard(title: "Milk cost", value: rupees(m.cost), sub: "This month only", icon: Money.sfSymbol, tint: .brand)
                         StatCard(title: "Payments", value: rupees(m.paid),
                                  sub: "\(m.payments.count) payment\(m.payments.count == 1 ? "" : "s")", icon: "wallet.pass", tint: .okGreen)
                         StatCard(title: m.closing < -0.004 ? "Advance" : "Outstanding", value: rupees(abs(m.closing)),
@@ -107,6 +108,9 @@ struct ReportsView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        Button { billText = m.billText(milkman: store.data.name) } label: {
+                            Label("Share bill as a message", systemImage: "message")
+                        }
                         Button { if let u = Exporter.pdf(m, settings: store.data) { share = ShareItem(url: u) } } label: {
                             Label("PDF bill", systemImage: "doc.richtext")
                         }
@@ -114,11 +118,14 @@ struct ReportsView: View {
                             Label("Spreadsheet (Excel / Numbers)", systemImage: "tablecells")
                         }
                     } label: {
-                        Label("Export", systemImage: "square.and.arrow.up")
+                        Label("Share", systemImage: "square.and.arrow.up")
                     }
                 }
             }
             .sheet(item: $share) { ShareSheet(items: [$0.url]).ignoresSafeArea() }
+            .sheet(isPresented: Binding(get: { billText != nil }, set: { if !$0 { billText = nil } })) {
+                ShareSheet(items: [billText ?? ""]).ignoresSafeArea()
+            }
             .sheet(item: $editing) { DayEditor(ymd: $0.ymd) }
         }
     }

@@ -186,6 +186,8 @@ struct WebSettings: Codable {
     var autoDeliver: Bool?
     var startDate: String?
     var dueDay: Int?
+    var currency: String?
+    var rates: [Rate]?
     var v: Int?
 }
 
@@ -218,8 +220,7 @@ enum Backup {
         }
         let file = BackupFile(
             app: "MilkBook", v: 1,
-            settings: WebSettings(name: s.name, phone: s.phone, price: s.price, qty: s.qty, schedule: s.schedule,
-                                  autoDeliver: s.autoDeliver, startDate: s.startKey, dueDay: s.dueDay, v: 2),
+            settings: SyncService.toWeb(s),
             months: months,
             payments: pays.map { WebPayment(id: $0.uid, amount: $0.amount, date: $0.dateKey, method: $0.method, note: $0.note) }
         )
@@ -277,6 +278,8 @@ enum Backup {
         s.autoDeliver = (w.v ?? 0) >= 2 ? (w.autoDeliver ?? true) : true
         s.startKey = w.startDate ?? s.startKey
         s.dueDay = w.dueDay ?? s.dueDay
+        s.currency = w.currency ?? s.currency
+        s.rates = w.rates ?? []
         store.data = s
         store.save()
     }

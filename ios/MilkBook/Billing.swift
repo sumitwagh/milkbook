@@ -89,6 +89,26 @@ struct MonthStats: Identifiable {
     var id: String { ym.key }
 }
 
+private func formatLitres(_ q: Double) -> String { litres(q) }
+
+extension MonthStats {
+    /// A short bill to send to the milkman or family (WhatsApp, Messages…).
+    func billText(milkman: String) -> String {
+        var l = ["*Milk bill — \(ym.title)*"]
+        if !milkman.isEmpty { l.append(milkman) }
+        l.append("")
+        l.append("Delivered: \(delivered) days · \(formatLitres(litres))")
+        if missed > 0 { l.append("Not delivered: \(missed) days") }
+        if abs(opening) > 0.004 { l.append("\(opening > 0 ? "Previous balance" : "Advance from earlier"): \(rupees(abs(opening)))") }
+        l.append("Milk cost: \(rupees(cost))")
+        if paid > 0 { l.append("Paid: \(rupees(paid))") }
+        l.append(closing < -0.004 ? "*Advance: \(rupees(-closing))*" : "*Amount due: \(rupees(max(0, closing)))*")
+        l.append("")
+        l.append("— sent from MilkBook")
+        return l.joined(separator: "\n")
+    }
+}
+
 /// All billing maths in one place, built from the saved records.
 struct Book {
     let entries: [String: EntrySnap]
@@ -109,7 +129,8 @@ struct Book {
 
     func info(_ ymd: YMD) -> DayInfo {
         let e = entries[ymd.key]
-        let sched = s.schedule.contains(ymd.weekday0)
+        let rate = s.rate(for: ymd)
+        let sched = rate.schedule.contains(ymd.weekday0)
         var status: DayStatus
         var q = 0.0, p = 0.0, auto = false
         if let e, e.status == "d" {
@@ -124,7 +145,7 @@ struct Book {
         } else if !sched {
             status = .off
         } else if s.autoDeliver {
-            status = .delivered; auto = true; q = s.qty; p = s.price
+            status = .delivered; auto = true; q = rate.qty; p = rate.price
         } else {
             status = .pending
         }

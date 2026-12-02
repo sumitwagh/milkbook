@@ -11,6 +11,7 @@ struct CalendarScreen: View {
     @State private var editing: EditTarget?
     @State private var oneTap = true
     @State private var popKey: String?
+    @State private var away = false
 
     private let weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
     private let cols = Array(repeating: GridItem(.flexible(), spacing: 6), count: 7)
@@ -95,6 +96,9 @@ struct CalendarScreen: View {
             .navigationTitle("Calendar")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { away = true } label: { Label("Away for a few days", systemImage: "suitcase") }
+                }
                 if ym != .current {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Today") { withAnimation { ym = .current } }
@@ -102,6 +106,7 @@ struct CalendarScreen: View {
                 }
             }
             .sheet(item: $editing) { DayEditor(ymd: $0.ymd) }
+            .sheet(isPresented: $away) { AwaySheet() }
         }
     }
 

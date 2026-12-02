@@ -43,7 +43,7 @@ struct DayEditor: View {
                     if isFuture {
                         Text("Future dates can only be marked as not delivered, for example when you’ll be away.")
                     } else if status == "" && store.data.autoDeliver {
-                        Text("Automatic: counted as delivered at your usual \(litres(store.data.qty)) on delivery days.")
+                        Text("Automatic: counted as delivered at your usual \(litres(store.data.rate(for: ymd).qty)) on delivery days.")
                     }
                 }
 
@@ -66,7 +66,7 @@ struct DayEditor: View {
                         HStack {
                             Text("Price per litre")
                             Spacer()
-                            Text("₹").foregroundStyle(.secondary)
+                            Text(Money.symbol()).foregroundStyle(.secondary)
                             TextField("60", text: $priceText)
                                 .keyboardType(.decimalPad)
                                 .multilineTextAlignment(.trailing)
@@ -134,18 +134,19 @@ struct DayEditor: View {
         guard !loaded else { return }
         loaded = true
         let s = store.data
+        let r = s.rate(for: ymd)
         if let e = Actions.fetch(ymd.key, ctx) {
             exists = true
             status = e.status
             note = e.note
             special = e.special
             specialTouched = e.special
-            qty = e.status == "d" ? e.qty : s.qty
-            priceText = fmt(e.status == "d" ? e.price : s.price)
+            qty = e.status == "d" ? e.qty : r.qty
+            priceText = fmt(e.status == "d" ? e.price : r.price)
         } else {
-            status = (s.autoDeliver && !isFuture && s.schedule.contains(ymd.weekday0)) ? "d" : ""
-            qty = s.qty
-            priceText = fmt(s.price)
+            status = (s.autoDeliver && !isFuture && r.schedule.contains(ymd.weekday0)) ? "d" : ""
+            qty = r.qty
+            priceText = fmt(r.price)
         }
         if isFuture && status == "d" { status = "" }
     }
@@ -156,7 +157,7 @@ struct DayEditor: View {
 
     private func autoSpecial() {
         guard !specialTouched else { return }
-        let s = store.data
+        let s = store.data.rate(for: ymd)
         special = abs(qty - s.qty) > 0.001 || abs((price ?? s.price) - s.price) > 0.001
     }
 
@@ -169,7 +170,7 @@ struct DayEditor: View {
             note = note.isEmpty ? n : note + "; " + n
             if n.hasPrefix("Extra") && !isFuture {
                 status = "d"
-                if qty <= store.data.qty { qty = store.data.qty + 0.5 }
+                if qty <= store.data.rate(for: ymd).qty { qty = store.data.rate(for: ymd).qty + 0.5 }
             }
             if n.contains("leave") || n.contains("out of town") { status = "n" }
         }

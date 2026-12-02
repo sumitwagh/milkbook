@@ -42,7 +42,7 @@ struct PaymentsView: View {
                     if payments.isEmpty {
                         EmptyState(title: "No payments yet",
                                    message: "When you pay \(store.data.name.isEmpty ? "the milkman" : store.data.name), record it here.",
-                                   icon: "indianrupeesign")
+                                   icon: Money.sfSymbol)
                     } else {
                         ForEach(payments) { p in
                             Button { editingPayment = p } label: { paymentRow(p) }
@@ -145,7 +145,7 @@ struct PaymentEditor: View {
             Form {
                 Section {
                     HStack {
-                        Text("₹").font(.title3.weight(.semibold)).foregroundStyle(.secondary)
+                        Text(Money.symbol()).font(.title3.weight(.semibold)).foregroundStyle(.secondary)
                         TextField("0", text: $amountText)
                             .keyboardType(.decimalPad)
                             .font(.title3.weight(.semibold))
