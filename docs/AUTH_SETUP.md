@@ -46,7 +46,7 @@ Following Apple’s rules:
 2. **Authentication → Emails → SMTP:** use your own sender, e.g. Resend or Brevo. The built-in sender only allows a few emails an hour.
 3. **Authentication → Providers → Apple.** Do this **last**, after Part 3:
    - Enable **Sign in with Apple**.
-   - **Client IDs:** `com.sumitwagh.MilkBook,com.sumitwagh.MilkBook.web` (the app’s bundle ID for iPhone, then the Services ID for the website).
+   - **Client IDs:** `com.sumitwagh.MilkBook.web,com.sumitwagh.MilkBook` — **the website Services ID must come first** (Supabase uses the first ID for website sign-in), then the app’s bundle ID.
    - **Secret Key (for OAuth):** only needed for the website. Generate it from your `.p8` key with the tool on the Supabase Apple provider page. **It expires every 6 months**, so set a reminder to make a new one.
 4. **Edge Functions → Secrets** (for revoking Apple tokens on account deletion):
 
